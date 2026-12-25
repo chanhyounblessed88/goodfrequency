@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" id="theme-color-meta" content="#131d30">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="명상 주파수">
+  <meta name="description" content="튜닝 포크, 싱잉볼, 청동 종소리 주파수를 서버 없이 오프라인으로 생성하는 명상 음향 도구">
+  <link rel="apple-touch-icon" href="./icon-512.png">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23090d16'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%235fd1c5' fill-opacity='0.14' stroke='%235fd1c5' stroke-opacity='0.45' stroke-width='2'/%3E%3Cpath d='M25 14v15a7 7 0 0 0 14 0V14M32 36v14' fill='none' stroke='%237fe5da' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='32' cy='50' r='2.4' fill='%237fe5da'/%3E%3C/svg%3E">
+  <title>명상 주파수 음향발생기</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="audio-engine.js" defer></script>
+  <script src="app.js" defer></script>
+  <script src="pwa-register.js" defer></script>
+</head>
+<body data-timbre="fork">
+  <div class="ambient-backdrop" aria-hidden="true"></div>
+
+  <main class="app-shell">
+    <header class="app-header">
+      <div class="brand-block">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4v10a4 4 0 0 0 8 0V4" />
+            <path d="M16 18v10" />
+            <circle cx="16" cy="28" r="1.2" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="app-title">명상 주파수 음향발생기</h1>
+          <p class="app-subtitle">튜닝 포크 · 싱잉볼 · 청동 종소리 주파수 생성기</p>
+        </div>
+      </div>
+
+      <div class="timbre-toggle" role="group" aria-label="음색 선택">
+        <button type="button" class="timbre-btn is-active" data-timbre="fork" aria-pressed="true">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 3v8a3 3 0 0 0 6 0V3" />
+            <path d="M12 14v7" />
+          </svg>
+          <span>튜닝 포크</span>
+        </button>
+        <button type="button" class="timbre-btn" data-timbre="bowl" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 11c0 4.5 3.6 8 8 8s8-3.5 8-8H4z" />
+            <path d="M9 19h6" />
+            <path d="M15.5 6.5l4-2.5" />
+          </svg>
+          <span>싱잉볼</span>
+        </button>
+        <button type="button" class="timbre-btn" data-timbre="bell" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 16c0-4.5 2.5-9 6-9s6 4.5 6 9" />
+            <path d="M4.5 16h15" />
+            <path d="M10.5 19a1.5 1.5 0 0 0 3 0" />
+            <circle cx="12" cy="5.5" r="1" fill="currentColor" stroke="none" />
+          </svg>
+          <span>청동 종</span>
+        </button>
+      </div>
+    </header>
+
+    <section id="resonance-section" class="card resonance-section" aria-label="주파수 공명 및 재생">
+      <div class="orb-stage">
+        <canvas id="ripple-canvas" class="ripple-canvas" aria-hidden="true"></canvas>
+        <button type="button" id="trigger-btn" class="resonance-orb" aria-pressed="false">
+          <span class="orb-timbre-tag" id="orb-timbre-tag">튜닝 포크</span>
+          <span class="orb-freq-row">
+            <span id="freq-readout" class="freq-readout">432.0</span>
+            <span class="freq-unit">Hz</span>
+          </span>
+          <span id="pitch-readout" class="pitch-readout">자연 조화 · A4 -32¢</span>
+          <span id="action-hint" class="action-hint">눌러서 울리기</span>
+        </button>
+      </div>
+
+      <button type="button" id="stop-all-btn" class="stop-btn">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="6" y="6" width="12" height="12" rx="2" />
+        </svg>
+        <span>조용히 멈추기</span>
+      </button>
+
+      <div id="waveform-panel" class="waveform-panel" aria-label="실시간 진동 파형">
+        <div class="waveform-meta">
+          <span class="waveform-title">실시간 진동 파형 · 맥놀이</span>
+          <div class="waveform-meta-right">
+            <span id="wake-badge" class="wake-badge" hidden>화면 유지</span>
+            <span id="waveform-status" class="waveform-status">타격 강도 68% · 맥놀이 0.50 Hz · 55%</span>
+          </div>
+        </div>
+        <canvas id="waveform-canvas" class="waveform-canvas" aria-hidden="true"></canvas>
+      </div>
+
+      <div id="playback-controls" class="playback-controls">
+        <div class="mode-toggle" role="group" aria-label="재생 방식">
+          <button type="button" class="mode-btn is-active" data-mode="strike" aria-pressed="true">단발 타격</button>
+          <button type="button" class="mode-btn" data-mode="sustain" aria-pressed="false">지속 울림</button>
+          <button type="button" class="mode-btn" data-mode="interval" aria-pressed="false">자동 반복</button>
+        </div>
+
+        <div id="interval-panel" class="interval-panel" hidden>
+          <div class="interval-top-row">
+            <span class="interval-label">반복 간격</span>
+            <div class="interval-pills" role="group" aria-label="자동 반복 간격 선택">
+              <button type="button" class="interval-pill" data-interval="5" aria-pressed="false">5초</button>
+              <button type="button" class="interval-pill" data-interval="10" aria-pressed="false">10초</button>
+              <button type="button" class="interval-pill is-active" data-interval="20" aria-pressed="true">20초</button>
+              <button type="button" class="interval-pill" data-interval="30" aria-pressed="false">30초</button>
+            </div>
+            <div class="interval-input-shell">
+              <input type="number" id="interval-input" class="interval-input" min="1" max="30" step="1" inputmode="numeric" value="20" aria-label="반복 간격 직접 입력 (초)">
+              <span class="input-unit">초</span>
+            </div>
+          </div>
+          <div class="interval-slider-wrap">
+            <input type="range" id="interval-slider" class="range-input" min="1" max="30" step="1" value="20" aria-label="반복 간격 슬라이더 (1~30초)">
+            <div class="scale-ticks" aria-hidden="true">
+              <span>1초</span>
+              <span>10초</span>
+              <span>20초</span>
+              <span>30초</span>
+            </div>
+          </div>
+          <div class="interval-nudge-group" role="group" aria-label="반복 간격 1초·5초 단위 조정">
+            <button type="button" class="interval-nudge-btn" data-interval-delta="-5">-5초</button>
+            <button type="button" class="interval-nudge-btn" data-interval-delta="-1">-1초</button>
+            <button type="button" class="interval-nudge-btn" data-interval-delta="1">+1초</button>
+            <button type="button" class="interval-nudge-btn" data-interval-delta="5">+5초</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card presets-section" aria-labelledby="presets-heading">
+      <div class="section-head presets-head">
+        <h2 id="presets-heading" class="section-title">추천 명상 주파수</h2>
+        <span class="section-note">누르면 즉시 울립니다</span>
+        <p id="low-freq-notice" class="low-freq-notice" role="status" hidden>스마트폰 이용 시 이어폰/헤드폰 등을 이용해야 소리가 제대로 납니다.</p>
+      </div>
+
+      <div class="preset-grid" role="group" aria-label="추천 주파수 프리셋">
+        <button type="button" class="preset-btn" data-freq="128" data-label="그라운딩" aria-pressed="false">
+          <span class="preset-hz">128 Hz</span>
+          <span class="preset-name">그라운딩</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="136.1" data-label="옴(Om) 공명" aria-pressed="false">
+          <span class="preset-hz">136.1 Hz</span>
+          <span class="preset-name">옴(Om) 공명</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="174" data-label="안정·이완" aria-pressed="false">
+          <span class="preset-hz">174 Hz</span>
+          <span class="preset-name">안정·이완</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="396" data-label="긴장 완화" aria-pressed="false">
+          <span class="preset-hz">396 Hz</span>
+          <span class="preset-name">긴장 완화</span>
+        </button>
+        <button type="button" class="preset-btn is-active" data-freq="432" data-label="자연 조화" aria-pressed="true">
+          <span class="preset-hz">432 Hz</span>
+          <span class="preset-name">자연 조화</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="528" data-label="평온·집중" aria-pressed="false">
+          <span class="preset-hz">528 Hz</span>
+          <span class="preset-name">평온·집중</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="639" data-label="조화·연결" aria-pressed="false">
+          <span class="preset-hz">639 Hz</span>
+          <span class="preset-name">조화·연결</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="741" data-label="명료함" aria-pressed="false">
+          <span class="preset-hz">741 Hz</span>
+          <span class="preset-name">명료함</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="852" data-label="깊은 명상" aria-pressed="false">
+          <span class="preset-hz">852 Hz</span>
+          <span class="preset-name">깊은 명상</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="963" data-label="고요·각성" aria-pressed="false">
+          <span class="preset-hz">963 Hz</span>
+          <span class="preset-name">고요·각성</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="card custom-freq-section" aria-labelledby="custom-freq-heading">
+      <div class="section-head">
+        <h2 id="custom-freq-heading" class="section-title">임의 주파수 조절</h2>
+        <span class="section-note">로그 스케일 슬라이더 · 직접 입력</span>
+      </div>
+
+      <div class="slider-block">
+        <label for="freq-slider" class="sr-only">주파수 슬라이더 (40~1200 Hz)</label>
+        <input type="range" id="freq-slider" class="range-input freq-slider" min="0" max="1000" step="1" value="500">
+        <div id="freq-scale-ticks" class="scale-ticks freq-scale-ticks" aria-hidden="true">
+          <span data-freq="40" style="--tick-ratio: 0; --tick-pct: 0%;">40 Hz</span>
+          <span data-freq="200" style="--tick-ratio: 0.245602; --tick-pct: 24.56%;">200 Hz</span>
+          <span data-freq="432" style="--tick-ratio: 0.500000; --tick-pct: 50.00%;">432 Hz</span>
+          <span data-freq="750" style="--tick-ratio: 0.748636; --tick-pct: 74.86%;">750 Hz</span>
+          <span data-freq="1200" style="--tick-ratio: 1; --tick-pct: 100%;">1200 Hz</span>
+        </div>
+      </div>
+
+      <div class="direct-input-row">
+        <div class="number-input-group">
+          <label for="freq-input" class="input-label">직접 입력</label>
+          <div class="input-shell">
+            <input type="number" id="freq-input" class="freq-input" min="40" max="1200" step="0.1" inputmode="decimal" value="432.0" aria-describedby="freq-helper">
+            <span class="input-unit">Hz</span>
+          </div>
+        </div>
+
+        <div class="nudge-group" role="group" aria-label="주파수 미세 조정">
+          <button type="button" class="nudge-btn" data-delta="-10">-10</button>
+          <button type="button" class="nudge-btn" data-delta="-1">-1</button>
+          <button type="button" class="nudge-btn" data-delta="-0.1">-0.1</button>
+          <button type="button" class="nudge-btn" data-delta="0.1">+0.1</button>
+          <button type="button" class="nudge-btn" data-delta="1">+1</button>
+          <button type="button" class="nudge-btn" data-delta="10">+10</button>
+        </div>
+      </div>
+
+      <p id="freq-helper" class="freq-helper" role="status">40 ~ 1200 Hz 범위에서 소수점 첫째 자리까지 직접 입력할 수 있습니다.</p>
+    </section>
+
+    <section class="card sound-controls-section" aria-label="음량 및 여운 설정">
+      <div class="sound-controls-grid">
+        <div class="control-item control-item-wide">
+          <div class="control-header">
+            <div class="control-label-wrap">
+              <button type="button" id="mute-btn" class="icon-toggle-btn" aria-pressed="false" aria-label="음소거 전환" title="음소거 전환">
+                <svg id="icon-volume-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+                  <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+                </svg>
+                <svg id="icon-volume-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  <line x1="22" y1="9" x2="16" y2="15" />
+                  <line x1="16" y1="9" x2="22" y2="15" />
+                </svg>
+              </button>
+              <label for="volume-slider" class="control-label">음량</label>
+            </div>
+            <span id="volume-value" class="control-value">65%</span>
+          </div>
+          <input type="range" id="volume-slider" class="range-input" min="0" max="100" step="1" value="65">
+        </div>
+
+        <div class="control-item">
+          <div class="control-header">
+            <label for="decay-slider" id="decay-label" class="control-label">여운 길이</label>
+            <span id="decay-value" class="control-value">18초</span>
+          </div>
+          <input type="range" id="decay-slider" class="range-input" min="3" max="45" step="1" value="18">
+        </div>
+
+        <div class="control-item">
+          <div class="control-header">
+            <label for="force-slider" id="force-label" class="control-label">타격 강도</label>
+            <span id="force-value" class="control-value">68% · 보통</span>
+          </div>
+          <input type="range" id="force-slider" class="range-input" min="0" max="1000" step="1" value="432">
+        </div>
+      </div>
+
+      <div class="beating-block" aria-label="맥놀이 설정">
+        <div class="control-header">
+          <span class="control-label">맥놀이</span>
+          <span id="beat-status-badge" class="beat-status-badge" aria-live="polite">작동 중</span>
+        </div>
+
+        <div class="beat-presets" role="group" aria-label="맥놀이 프리셋">
+          <button type="button" class="beat-preset-btn" data-beat-rate="0.35" data-beat-depth="35" aria-pressed="false">잔잔한 울림</button>
+          <button type="button" class="beat-preset-btn" data-beat-rate="0.45" data-beat-depth="85" aria-pressed="false">깊은 맥놀이</button>
+          <button type="button" class="beat-preset-btn" data-beat-rate="1.80" data-beat-depth="35" aria-pressed="false">섬세한 진동</button>
+          <button type="button" class="beat-preset-btn" data-beat-rate="2.40" data-beat-depth="90" aria-pressed="false">강한 맥놀이</button>
+        </div>
+
+        <div class="beat-sliders-grid">
+          <div class="control-item">
+            <div class="control-header">
+              <label for="beat-rate-slider" class="control-label">맥놀이 속도</label>
+              <span id="beat-rate-value" class="control-value">0.50 Hz</span>
+            </div>
+            <input type="range" id="beat-rate-slider" class="range-input" min="0" max="6" step="0.05" value="0.50" aria-describedby="beat-status-badge">
+            <div class="scale-ticks" aria-hidden="true">
+              <span>0 Hz</span>
+              <span>1.5 Hz</span>
+              <span>3 Hz</span>
+              <span>4.5 Hz</span>
+              <span>6 Hz</span>
+            </div>
+          </div>
+
+          <div class="control-item">
+            <div class="control-header">
+              <label for="beat-depth-slider" class="control-label">맥놀이 깊이</label>
+              <span id="beat-depth-value" class="control-value">55%</span>
+            </div>
+            <input type="range" id="beat-depth-slider" class="range-input" min="0" max="100" step="1" value="55" aria-describedby="beat-status-badge">
+            <div class="scale-ticks" aria-hidden="true">
+              <span>비활성</span>
+              <span>50%</span>
+              <span>100%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="body-size-block" aria-label="기물 체적 · 두께 설정">
+        <div class="control-header">
+          <label for="body-size-slider" id="body-size-label" class="control-label">기물 체적 · 두께</label>
+          <span id="body-size-value" class="control-value">표준 · 자동</span>
+        </div>
+
+        <div class="body-size-presets" role="group" aria-label="기물 체적 프리셋">
+          <button type="button" class="body-size-btn" data-body-val="0" aria-pressed="false">경량 · 얇게</button>
+          <button type="button" class="body-size-btn is-active" data-body-val="50" aria-pressed="true">표준</button>
+          <button type="button" class="body-size-btn" data-body-val="100" aria-pressed="false">가중 · 묵직하게</button>
+        </div>
+
+        <div class="body-size-slider-wrap">
+          <span class="body-center-mark" aria-hidden="true"></span>
+          <input type="range" id="body-size-slider" class="range-input body-size-slider" min="0" max="100" step="1" value="50" aria-describedby="body-size-value">
+        </div>
+
+        <div class="body-size-ticks" aria-hidden="true">
+          <span id="body-tick-low">경량</span>
+          <span>표준 (자동)</span>
+          <span id="body-tick-high">가중</span>
+        </div>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      <p><span class="desktop-shortcuts">단축키: <kbd>Space</kbd> 울리기/정지 · <kbd>Esc</kbd> 전체 정지 · </span><span class="audio-tip">200 Hz 이하 저주파는 이어폰이나 헤드폰 감상을 권장합니다.</span></p>
+      <div id="pwa-bar" class="pwa-bar" hidden>
+        <span id="pwa-status-text" class="pwa-status">오프라인 앱 준비됨 · 서버 없이 실행 가능</span>
+        <button type="button" id="pwa-install-btn" class="pwa-install-btn" hidden>앱으로 설치</button>
+      </div>
+    </footer>
+
+    <div id="sr-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  </main>
+</body>
+</html>
