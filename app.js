@@ -262,6 +262,7 @@
 
   var ripples = [];
   var waveformBuffer = new Float32Array(2048);
+  var waveformDisplayPeak = 0.46;
   var reducedMotionQuery = window.matchMedia
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
     : { matches: false };
@@ -1576,7 +1577,7 @@
     rippleCtx.restore();
   }
 
-  function drawLiveWaveform(accentRgb, energy, hasAudio) {
+  function drawLiveWaveform(accentRgb, energy, hasAudio, dtFactor) {
     if (!waveformCtx) {
       return;
     }
@@ -1584,6 +1585,7 @@
     var cssHeight = waveformMetrics.cssHeight;
     var dpr = waveformMetrics.dpr;
     var midY = cssHeight / 2;
+    var dt = typeof dtFactor === 'number' ? dtFactor : 1;
 
     waveformCtx.save();
     waveformCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1608,37 +1610,83 @@
     }
 
     if (!hasAudio) {
+      waveformDisplayPeak = 0.46;
       waveformCtx.restore();
       return;
     }
 
-    // Stabilize phase on rising zero-crossing while preserving real-time beating & transients
-    var searchLimit = Math.floor(waveformBuffer.length / 2);
-    var triggerIdx = 0;
+    // Track smooth peak-hold auto-ranging envelope so loud strikes stay inside view without pumping slow beating
+    var bufLen = waveformBuffer.length;
+    var framePeak = 0;
+    for (var p = 0; p < bufLen; p++) {
+      var ap = Math.abs(waveformBuffer[p]);
+      if (ap > framePeak) {
+        framePeak = ap;
+      }
+    }
+    if (framePeak > waveformDisplayPeak) {
+      waveformDisplayPeak = framePeak;
+    } else {
+      waveformDisplayPeak = Math.max(
+        0.46,
+        waveformDisplayPeak - (waveformDisplayPeak - 0.46) * Math.min(1, 0.008 * dt)
+      );
+    }
+
+    // Schmitt-trigger rising zero-crossing with extended search window & sub-sample interpolation
+    var windowSamples = 768;
+    var searchLimit = Math.max(1, bufLen - windowSamples - 1);
+    var armLevel = -Math.max(0.004, framePeak * 0.35);
+    var armed = false;
+    var triggerIdx = -1;
+    var triggerFrac = 0;
     for (var k = 1; k < searchLimit; k++) {
-      if (waveformBuffer[k - 1] < 0 && waveformBuffer[k] >= 0) {
+      var prev = waveformBuffer[k - 1];
+      var curr = waveformBuffer[k];
+      if (!armed && prev <= armLevel) {
+        armed = true;
+      }
+      if (armed && prev < 0 && curr >= 0) {
         triggerIdx = k;
+        triggerFrac = -prev / Math.max(1e-7, curr - prev);
         break;
       }
     }
+    if (triggerIdx < 0) {
+      for (var k2 = 1; k2 < searchLimit; k2++) {
+        var prev2 = waveformBuffer[k2 - 1];
+        var curr2 = waveformBuffer[k2];
+        if (prev2 < 0 && curr2 >= 0) {
+          triggerIdx = k2;
+          triggerFrac = -prev2 / Math.max(1e-7, curr2 - prev2);
+          break;
+        }
+      }
+    }
+    if (triggerIdx < 0) {
+      triggerIdx = 0;
+      triggerFrac = 0;
+    }
 
-    var windowSamples = Math.min(960, waveformBuffer.length - triggerIdx);
-    var step = Math.max(1, Math.floor(windowSamples / Math.max(160, Math.floor(cssWidth))));
     var maxY = cssHeight * 0.44;
-    var ampScale = maxY * 2.1;
+    var ampScale = (maxY * 0.90) / Math.max(0.46, waveformDisplayPeak);
+    var softKneeY = maxY * 0.92;
     var invSpan = cssWidth / Math.max(1, windowSamples - 1);
 
-    // Build path once and reuse for both glow and crisp core strokes
+    // Draw every sample (step = 1) to prevent decimation aliasing on mobile screens
     waveformCtx.beginPath();
     var first = true;
-    for (var i = 0; i < windowSamples; i += step) {
-      var sample = waveformBuffer[triggerIdx + i];
+    for (var i = 0; i < windowSamples; i++) {
+      var sIdx = triggerIdx + i;
+      var sample = (sIdx > 0 && sIdx < bufLen)
+        ? waveformBuffer[sIdx - 1] + (waveformBuffer[sIdx] - waveformBuffer[sIdx - 1]) * triggerFrac
+        : waveformBuffer[Math.min(bufLen - 1, sIdx)];
       var x = i * invSpan;
       var yOffset = sample * ampScale;
-      if (yOffset > maxY) {
-        yOffset = maxY;
-      } else if (yOffset < -maxY) {
-        yOffset = -maxY;
+      if (Math.abs(yOffset) > softKneeY) {
+        var z = clamp(yOffset / maxY, -6, 6);
+        var e2z = Math.exp(2 * z);
+        yOffset = maxY * ((e2z - 1) / (e2z + 1));
       }
       var y = midY - yOffset;
       if (first) {
@@ -1673,7 +1721,7 @@
       rippleCtx.clearRect(0, 0, rippleMetrics.cssWidth, rippleMetrics.cssHeight);
       rippleCtx.restore();
     }
-    drawLiveWaveform(cachedAccentRgb, 0, false);
+    drawLiveWaveform(cachedAccentRgb, 0, false, 1);
   }
 
   function stopVisualLoop() {
@@ -1713,7 +1761,7 @@
     var sample = engine.sampleAnalyser(waveformBuffer);
 
     drawOrbRipples(timestamp, cachedAccentRgb, sample.energy, dtFactor);
-    drawLiveWaveform(cachedAccentRgb, sample.energy, sample.hasAudio);
+    drawLiveWaveform(cachedAccentRgb, sample.energy, sample.hasAudio, dtFactor);
 
     var isBusy =
       state.sustainActive ||

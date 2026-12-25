@@ -362,7 +362,8 @@ bell: { send: 0.19, preDelay: 0.026, hpf: 160, cutoff: 4600 }
 };
 var MAX_ACTIVE_VOICES = 8;
 var STRIKE_LOOKAHEAD = 0.050;
-var RESTRIKE_DAMP = 0.55;
+var RESTRIKE_DAMP = 0.48;
+var CROSS_STRIKE_DAMP = 0.56;
 var MIN_BEAT_RATE_HZ = 0;
 var MAX_BEAT_RATE_HZ = 6.0;
 var BEAT_RATE_EPS = 0.005;
@@ -473,19 +474,9 @@ curve[i] = x < 0 ? -y : y;
 cachedSafetyLimiterCurve = curve;
 return curve;
 }
-function holdAudioParam(param, holdTime, minVal) {
-var floor = typeof minVal === 'number' ? minVal : 0;
-var cur = clamp(param.value, floor, 2);
-if (typeof param.cancelAndHoldAtTime === 'function') {
-param.cancelAndHoldAtTime(holdTime);
-if (floor > 0 && cur <= floor) {
-param.setValueAtTime(floor, holdTime);
-}
-} else {
-param.cancelScheduledValues(holdTime);
-param.setValueAtTime(cur, holdTime);
-}
-return cur;
+function scheduleTargetFade(param, targetVal, startTime, tau) {
+param.cancelScheduledValues(startTime);
+param.setTargetAtTime(targetVal, startTime, Math.max(0.003, tau));
 }
 function computeSizeMix(freq) {
 return clamp(Math.log(freq / 110) / Math.log(750 / 110), 0, 1);
@@ -533,6 +524,12 @@ var t = Math.imul ? Math.imul(a ^ (a >>> 15), 1 | a) : ((a ^ (a >>> 15)) * (1 | 
 t = (t + (Math.imul ? Math.imul(t ^ (t >>> 7), 61 | t) : ((t ^ (t >>> 7)) * (61 | t)) | 0)) ^ t;
 return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
+}
+function pinStereoNode(node) {
+node.channelCount = 2;
+node.channelCountMode = 'explicit';
+node.channelInterpretation = 'speakers';
+return node;
 }
 function createStereoPanner(ctx, panValue) {
 if (typeof ctx.createStereoPanner === 'function') {
@@ -1059,9 +1056,9 @@ ctx = new AudioCtx({ latencyHint: 'playback' });
 ctx = new AudioCtx();
 }
 this.ctx = ctx;
-this.dryBus = ctx.createGain();
+this.dryBus = pinStereoNode(ctx.createGain());
 this.dryBus.gain.value = 1.0;
-this.masterBus = ctx.createGain();
+this.masterBus = pinStereoNode(ctx.createGain());
 this.masterBus.gain.value = 1.0;
 this.masterGain = ctx.createGain();
 this.masterGain.gain.value = this.volume * 0.85;
@@ -1201,6 +1198,15 @@ gain: gain
 };
 MeditationAudioEngine.prototype.hasActiveAudio = function () {
 return Boolean(this.sustainSession) || this.sustainPending || this.fadingSustains.size > 0 || this.activeVoices.size > 0 || this.fadingVoices.size > 0;
+};
+MeditationAudioEngine.prototype.syncPolyphonyHeadroom = function () {
+if (!this.ctx || !this.masterBus || this.ctx.state === 'closed') {
+return;
+}
+var activeCount = this.activeVoices.size + (this.sustainSession ? 1 : 0);
+var target = activeCount <= 1 ? 1.0 : 1 / Math.sqrt(1 + 0.32 * (activeCount - 1));
+var tc = activeCount <= 1 ? 0.28 : 0.015;
+this.masterBus.gain.setTargetAtTime(target, this.ctx.currentTime, tc);
 };
 MeditationAudioEngine.prototype.setVolume = function (value) {
 var num = Number(value);
@@ -1472,7 +1478,7 @@ var now = ctx.currentTime;
 var baseTime = now + STRIKE_LOOKAHEAD;
 var nyquistLimit = ctx.sampleRate * 0.45;
 var decay = self.decaySeconds;
-var voiceRoot = ctx.createGain();
+var voiceRoot = pinStereoNode(ctx.createGain());
 voiceRoot.gain.setValueAtTime(1.0, now);
 var nodesToStop = [];
 var nodesToDisconnect = [voiceRoot];
@@ -1524,7 +1530,7 @@ preFreq = Math.fround(partialFreq);
 osc.frequency.setValueAtTime(partialFreq, now);
 }
 var minMargin = Math.min(0.024, Math.max(0.004, startAt - now - 1 / Math.max(20, preFreq) - 0.001));
-var oscStart = phaseLockedStart(startAt, preFreq, targetCycles, now + minMargin);
+var oscStart = Math.min(startAt, phaseLockedStart(startAt, preFreq, targetCycles, now + minMargin));
 var env = ctx.createGain();
 env.gain.setValueAtTime(0.0, now);
 env.gain.setValueAtTime(0.0, startAt);
@@ -1603,8 +1609,8 @@ return 0.72 + 0.44 * Math.abs(Math.cos(mOrder * strikeAngle + phaseOff));
 function jitterRatio(baseRatio, pct) {
 return baseRatio * (1 + (Math.random() * 2 - 1) * pct);
 }
-var bronzeStage = ctx.createGain();
-bronzeStage.gain.setValueAtTime(1.0, now);
+var bronzeStage = pinStereoNode(ctx.createGain());
+bronzeStage.gain.setValueAtTime(0.72 / (1 + 0.22 * Math.max(0, bellBodyShift)), now);
 var bellBodyEQ = ctx.createBiquadFilter();
 bellBodyEQ.type = 'peaking';
 bellBodyEQ.frequency.setValueAtTime(clamp(safeFreq, 40, nyquistLimit * 0.85), baseTime);
@@ -1953,8 +1959,8 @@ actualBeatHz *= (0.94 + Math.random() * 0.12);
 }
 var bowlBeatDepth = self.beatDepth;
 var bowlHasBeating = actualBeatHz > BEAT_RATE_EPS && bowlBeatDepth > BEAT_DEPTH_EPS;
-var bowlStage = ctx.createGain();
-bowlStage.gain.setValueAtTime(1.0, now);
+var bowlStage = pinStereoNode(ctx.createGain());
+bowlStage.gain.setValueAtTime(1.0 / (1 + 0.14 * Math.max(0, bowlBodyShift)), now);
 var bowlBodyEQ = ctx.createBiquadFilter();
 bowlBodyEQ.type = 'peaking';
 bowlBodyEQ.frequency.setValueAtTime(clamp(safeFreq, 40, nyquistLimit * 0.85), baseTime);
@@ -2139,7 +2145,7 @@ actualBeatHz *= (0.92 + Math.random() * 0.16);
 }
 var forkBeatDepth = self.beatDepth;
 var forkHasBeating = actualBeatHz > BEAT_RATE_EPS && forkBeatDepth > BEAT_DEPTH_EPS;
-var forkToneBus = ctx.createGain();
+var forkToneBus = pinStereoNode(ctx.createGain());
 forkToneBus.gain.setValueAtTime(1.0, now);
 var forkBodyEQ = ctx.createBiquadFilter();
 forkBodyEQ.type = 'peaking';
@@ -2308,8 +2314,7 @@ nodesToDisconnect.push(tipNoise, tipBP, tipGain);
 }
 }
 var voiceEndTime = baseTime + maxDuration + 0.14;
-voiceRoot.gain.setValueAtTime(1.0, voiceEndTime - 0.07);
-voiceRoot.gain.linearRampToValueAtTime(0.0, voiceEndTime - 0.015);
+voiceRoot.gain.setTargetAtTime(0.0, voiceEndTime - 0.08, 0.012);
 if (pendingLobeLfo) {
 pendingLobeLfo.stop(voiceEndTime + 0.05);
 }
@@ -2347,6 +2352,7 @@ voice.nodesToDisconnect[j].disconnect();
 }
 self.activeVoices.delete(voice);
 self.fadingVoices.delete(voice);
+self.syncPolyphonyHeadroom();
 }
 function fadeOutAndDispose(targetVoice) {
 targetVoice.evicting = true;
@@ -2355,16 +2361,13 @@ if (targetVoice.cleanupTimer) {
 clearTimeout(targetVoice.cleanupTimer);
 targetVoice.cleanupTimer = null;
 }
-var evictStart = ctx.currentTime + 0.015;
-var currentGain = 1.0;
+var evNow = ctx.currentTime;
+var evictStart = evNow + 0.015;
 try {
-currentGain = clamp(targetVoice.rootGain.gain.value, 0, 1);
-targetVoice.rootGain.gain.cancelScheduledValues(evictStart);
-targetVoice.rootGain.gain.setValueAtTime(currentGain, evictStart);
-targetVoice.rootGain.gain.linearRampToValueAtTime(0.0, evictStart + 0.22);
+scheduleTargetFade(targetVoice.rootGain.gain, 0.0, evictStart, 0.032);
 } catch (e) {
 }
-targetVoice.endTime = evictStart + 0.28;
+targetVoice.endTime = evictStart + 0.30;
 function finishEvict() {
 if (self.ctx && self.ctx.state !== 'closed' && self.ctx.currentTime < targetVoice.endTime) {
 var waitMs = Math.max(40, Math.ceil((targetVoice.endTime - self.ctx.currentTime + 0.05) * 1000));
@@ -2382,24 +2385,15 @@ targetVoice.cleanup();
 targetVoice.cleanupTimer = setTimeout(finishEvict, 320);
 }
 self.activeVoices.forEach(function (existing) {
-if (
-existing.evicting ||
-existing.timbre !== activeTimbre ||
-Math.abs(existing.freq - safeFreq) >= 0.05 ||
-existing.endTime <= baseTime
-) {
+if (existing.evicting || existing.endTime <= baseTime) {
 return;
 }
-var newLevel = existing.level * RESTRIKE_DAMP;
+var isSameNote = existing.timbre === activeTimbre && Math.abs(existing.freq - safeFreq) < 0.05;
+var newLevel = existing.level * (isSameNote ? RESTRIKE_DAMP : CROSS_STRIKE_DAMP);
 try {
-existing.rootGain.gain.cancelScheduledValues(baseTime);
-existing.rootGain.gain.setValueAtTime(existing.level, baseTime);
-existing.rootGain.gain.setTargetAtTime(newLevel, baseTime, 0.012);
-if (existing.endTime - 0.07 > baseTime + 0.08) {
-existing.rootGain.gain.setValueAtTime(newLevel, existing.endTime - 0.07);
-existing.rootGain.gain.linearRampToValueAtTime(0.0, existing.endTime - 0.015);
-} else {
-existing.rootGain.gain.linearRampToValueAtTime(0.0, Math.max(baseTime + 0.05, existing.endTime - 0.015));
+scheduleTargetFade(existing.rootGain.gain, newLevel, baseTime, 0.015);
+if (existing.endTime - 0.08 > baseTime + 0.05) {
+existing.rootGain.gain.setTargetAtTime(0.0, existing.endTime - 0.08, 0.012);
 }
 existing.level = newLevel;
 } catch (e) {
@@ -2416,6 +2410,7 @@ fadeOutAndDispose(oldest);
 voice.cleanup = cleanupVoice;
 voice.cleanupTimer = setTimeout(cleanupVoice, Math.ceil((voiceEndTime - now + 0.15) * 1000));
 self.activeVoices.add(voice);
+self.syncPolyphonyHeadroom();
 return {
 actualForce: actualForce,
 beatHz: actualBeatHz
@@ -2443,7 +2438,7 @@ if (targetTimbre === 'bowl') {
 self.ensureFrictionBuffer();
 }
 var now = ctx.currentTime;
-var startAt = now + 0.028;
+var startAt = now + 0.032;
 if (self.fadingSustains.size > 0) {
 var prevFading = Array.from(self.fadingSustains);
 for (var fi = 0; fi < prevFading.length; fi++) {
@@ -2454,7 +2449,6 @@ prevFading[fi].forceStop(0.55, { complementTau: riseTau, at: startAt });
 }
 if (self.activeVoices.size > 0) {
 var ringingVoices = Array.from(self.activeVoices);
-var voiceStopSpan = 6 * riseTau + 0.05;
 for (var vi = 0; vi < ringingVoices.length; vi++) {
 (function (rv) {
 self.activeVoices.delete(rv);
@@ -2464,15 +2458,12 @@ if (rv.cleanupTimer) {
 clearTimeout(rv.cleanupTimer);
 rv.cleanupTimer = null;
 }
+var handoffTau = Math.max(0.035, riseTau);
 try {
-var vCur = clamp(rv.rootGain.gain.value, 0, 1) * rv.level;
-rv.rootGain.gain.cancelScheduledValues(startAt);
-rv.rootGain.gain.setValueAtTime(Math.max(vCur, rv.level), startAt);
-rv.rootGain.gain.setTargetAtTime(0.0, startAt, riseTau);
-rv.rootGain.gain.linearRampToValueAtTime(0.0, startAt + voiceStopSpan);
+scheduleTargetFade(rv.rootGain.gain, 0.0, startAt, handoffTau);
 } catch (e) {
 }
-rv.endTime = startAt + voiceStopSpan + 0.02;
+rv.endTime = startAt + Math.min(12.0, 9.0 * handoffTau) + 0.04;
 function finishHandOff() {
 if (self.ctx && self.ctx.state !== 'closed' && self.ctx.currentTime < rv.endTime) {
 var wMs = Math.max(40, Math.ceil((rv.endTime - self.ctx.currentTime + 0.05) * 1000));
@@ -2503,11 +2494,11 @@ var beatDepth = self.beatDepth;
 var beatActive = beatHz > BEAT_RATE_EPS && beatDepth > BEAT_DEPTH_EPS;
 var orbitMult = Math.pow(0.82, bodyShift);
 var bowlLfoCfg = self.sustainLfo.bowl;
-var sessionGain = ctx.createGain();
+var sessionGain = pinStereoNode(ctx.createGain());
 sessionGain.gain.setValueAtTime(0.0, now);
 sessionGain.gain.setValueAtTime(0.0, startAt);
 sessionGain.gain.setTargetAtTime(1.0, startAt, riseTau);
-var breathGain = ctx.createGain();
+var breathGain = pinStereoNode(ctx.createGain());
 breathGain.gain.setValueAtTime(1.0, now);
 var lfo = ctx.createOscillator();
 lfo.type = 'sine';
@@ -2574,12 +2565,20 @@ var targetCycles = isBeatTwin
 ? self.getPhaseReference(targetFreq, startAt, mainFreq)
 : self.getPhaseReference(targetFreq, startAt);
 var minMargin = Math.min(0.020, Math.max(0.003, startAt - now - 1 / Math.max(20, targetFreq) - 0.001));
-var oscStart = phaseLockedStart(startAt, targetFreq, targetCycles, now + minMargin);
+var rawOscStart = phaseLockedStart(startAt, targetFreq, targetCycles, now + minMargin);
+var needsSoftStart = rawOscStart > startAt || (1 / Math.max(20, targetFreq)) > (startAt - now - 0.003);
+var oscStart = needsSoftStart ? startAt : Math.min(startAt, rawOscStart);
 var osc = ctx.createOscillator();
 osc.type = 'sine';
 osc.frequency.setValueAtTime(targetFreq, now);
 var oscGain = ctx.createGain();
+if (needsSoftStart) {
+oscGain.gain.setValueAtTime(0.0, now);
+oscGain.gain.setValueAtTime(0.0, startAt);
+oscGain.gain.linearRampToValueAtTime(initialAmp, startAt + 0.004);
+} else {
 oscGain.gain.setValueAtTime(initialAmp, startAt);
+}
 var panVal = opts.pan || 0;
 if (panVal !== 0) {
 var panner = createStereoPanner(ctx, panVal);
@@ -2749,7 +2748,7 @@ orbitLfos.push(otPanLfo);
 nodes.push(otPanner, otPanLfo, otPanDepth);
 overtoneTarget = otPanner;
 }
-var bowlToneBus = ctx.createGain();
+var bowlToneBus = pinStereoNode(ctx.createGain());
 bowlToneBus.gain.setValueAtTime(1.0, now);
 bodyEQ = ctx.createBiquadFilter();
 bodyEQ.type = 'peaking';
@@ -3054,6 +3053,7 @@ nodes: nodes,
 stopping: false
 };
 self.sustainPending = false;
+self.syncPolyphonyHeadroom();
 }, function (err) {
 if (requestId === self.sustainRequestId) {
 self.sustainPending = false;
@@ -3092,35 +3092,18 @@ var otScale = Math.pow(this.decaySeconds / 12, 0.45);
 var targetEnd = 0.0002;
 var now = ctx.currentTime;
 var stopStart = now + 0.015;
-var curGain = clamp(session.sessionGain.gain.value, 0, 1);
-var safeCurGain = isNaturalRelease ? Math.max(0.0005, curGain) : curGain;
 var useTwoStage = isNaturalRelease && stopTau > 1.6;
-var settleSec = 0;
-var settleGain = safeCurGain;
-var fade;
-if (isNaturalRelease) {
-if (useTwoStage) {
-var settleFactor = lerp(0.84, 0.54, clamp((stopTau - 1.6) / 8.5, 0, 1));
-settleSec = clamp(stopTau * 0.26, 0.45, 2.6);
-settleGain = Math.max(targetEnd * 1.5, safeCurGain * settleFactor);
-fade = settleSec + clamp(stopTau * Math.log(settleGain / targetEnd), 0.8, 130.0);
-} else {
-fade = clamp(stopTau * Math.log(safeCurGain / targetEnd), 1.2, 135.0);
-}
-} else {
-fade = Math.max(0.05, fadeSeconds);
-}
+var fadeTau = isNaturalRelease ? stopTau : Math.max(0.015, fadeSeconds / 5.5);
+var fadeSpan = isNaturalRelease ? clamp(9.0 * stopTau, 1.2, 135.0) : Math.max(0.14, 9.0 * fadeTau);
 if (session.overtoneBloomGain) {
 try {
-holdAudioParam(session.overtoneBloomGain.gain, stopStart, 0);
+session.overtoneBloomGain.gain.cancelScheduledValues(stopStart);
 } catch (e) {
 }
 }
 if (session.frictionLevelGain) {
 try {
-var fCur = holdAudioParam(session.frictionLevelGain.gain, stopStart, 0);
-var fFade = isNaturalRelease ? 0.25 : Math.min(0.15, fade);
-session.frictionLevelGain.gain.linearRampToValueAtTime(0.0, stopStart + fFade);
+scheduleTargetFade(session.frictionLevelGain.gain, 0.0, stopStart, isNaturalRelease ? 0.055 : Math.min(0.035, fadeTau));
 } catch (e) {
 }
 }
@@ -3129,39 +3112,26 @@ if (isNaturalRelease && session.overtoneBus) {
 try {
 var otScaleSess = session.timbre === 'bell' ? Math.pow(this.decaySeconds / 12, 0.72) : otScale;
 var otTau = (12 / baseDiv) * otScaleSess * bodyTauMult * (session.timbre === 'bowl' ? 0.34 : (session.timbre === 'bell' ? 0.36 : 0.30));
-var otCur = holdAudioParam(session.overtoneBus.gain, stopStart, 0.0005);
-var otFade = clamp(otTau * Math.log(otCur / targetEnd), 0.6, 50.0);
-session.overtoneBus.gain.setValueAtTime(otCur, stopStart);
-session.overtoneBus.gain.exponentialRampToValueAtTime(targetEnd, stopStart + otFade);
-session.overtoneBus.gain.linearRampToValueAtTime(0.0, stopStart + otFade + 0.06);
+scheduleTargetFade(session.overtoneBus.gain, 0.0, stopStart, otTau);
 if (otModDepth) {
-var modCur = holdAudioParam(otModDepth.gain, stopStart, 0);
-otModDepth.gain.setValueAtTime(modCur, stopStart);
-if (modCur > targetEnd) {
-otModDepth.gain.exponentialRampToValueAtTime(targetEnd, stopStart + otFade);
-otModDepth.gain.linearRampToValueAtTime(0.0, stopStart + otFade + 0.06);
-} else {
-otModDepth.gain.linearRampToValueAtTime(0.0, stopStart + Math.min(0.06, otFade));
-}
+scheduleTargetFade(otModDepth.gain, 0.0, stopStart, otTau);
 }
 } catch (e) {
 }
 }
 try {
-holdAudioParam(session.sessionGain.gain, stopStart, isNaturalRelease ? 0.0005 : 0);
-session.sessionGain.gain.setValueAtTime(safeCurGain, stopStart);
-if (isNaturalRelease) {
-if (useTwoStage) {
-session.sessionGain.gain.exponentialRampToValueAtTime(settleGain, stopStart + settleSec);
-}
-session.sessionGain.gain.exponentialRampToValueAtTime(targetEnd, stopStart + fade);
-session.sessionGain.gain.linearRampToValueAtTime(0.0, stopStart + fade + 0.08);
+if (isNaturalRelease && useTwoStage) {
+var settleTau = stopTau * 0.72;
+var settleSec = clamp(stopTau * 0.26, 0.45, 2.6);
+scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, settleTau);
+session.sessionGain.gain.setTargetAtTime(0.0, stopStart + settleSec, stopTau);
+fadeSpan = settleSec + clamp(8.5 * stopTau, 1.0, 130.0);
 } else {
-session.sessionGain.gain.linearRampToValueAtTime(0.0, stopStart + fade);
+scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, fadeTau);
 }
 } catch (e) {
 }
-session.endTime = stopStart + fade + (isNaturalRelease ? 0.14 : 0.06);
+session.endTime = stopStart + fadeSpan + 0.06;
 function finishSustainStop() {
 if (session.cleaned) {
 return;
@@ -3217,63 +3187,41 @@ var compTau = typeof options.complementTau === 'number' && options.complementTau
 var safeFast = Math.max(0.05, typeof fastFadeSeconds === 'number' ? fastFadeSeconds : 0.22);
 var fNow = ctx.currentTime;
 var fStart = typeof options.at === 'number' ? Math.max(fNow, options.at) : (fNow + 0.015);
-var stopSpan = compTau > 0 ? (6 * compTau + 0.05) : safeFast;
+var tau = compTau > 0 ? compTau : Math.max(0.015, safeFast / 5.5);
+var span = compTau > 0 ? clamp(9.0 * compTau, 0.45, 12.0) : Math.max(0.14, 9.0 * tau);
 try {
-var sgCur = clamp(session.sessionGain.gain.value, 0, 1);
-session.sessionGain.gain.cancelScheduledValues(fStart);
-session.sessionGain.gain.setValueAtTime(sgCur, fStart);
-if (compTau > 0) {
-session.sessionGain.gain.setTargetAtTime(0.0, fStart, compTau);
-session.sessionGain.gain.linearRampToValueAtTime(0.0, fStart + stopSpan);
-} else {
-session.sessionGain.gain.linearRampToValueAtTime(0.0, fStart + safeFast);
-}
+scheduleTargetFade(session.sessionGain.gain, 0.0, fStart, tau);
 } catch (e) {
 }
 if (session.overtoneBloomGain) {
 try {
-holdAudioParam(session.overtoneBloomGain.gain, fStart, 0);
+session.overtoneBloomGain.gain.cancelScheduledValues(fStart);
 } catch (e) {
 }
 }
 if (session.frictionLevelGain) {
 try {
-holdAudioParam(session.frictionLevelGain.gain, fStart, 0);
-session.frictionLevelGain.gain.linearRampToValueAtTime(0.0, fStart + Math.min(safeFast, 0.12));
+scheduleTargetFade(session.frictionLevelGain.gain, 0.0, fStart, Math.min(0.035, tau));
 } catch (e) {
 }
 }
 if (session.overtoneBus) {
 try {
-var obCur = clamp(session.overtoneBus.gain.value, 0, 2);
-session.overtoneBus.gain.cancelScheduledValues(fStart);
-session.overtoneBus.gain.setValueAtTime(obCur, fStart);
-if (compTau > 0) {
-session.overtoneBus.gain.setTargetAtTime(0.0, fStart, compTau);
-session.overtoneBus.gain.linearRampToValueAtTime(0.0, fStart + stopSpan);
-} else {
-session.overtoneBus.gain.linearRampToValueAtTime(0.0, fStart + safeFast);
-}
+scheduleTargetFade(session.overtoneBus.gain, 0.0, fStart, tau);
 } catch (e) {
 }
 }
 if (otModDepth) {
 try {
-var fmCur = holdAudioParam(otModDepth.gain, fStart, 0);
-otModDepth.gain.setValueAtTime(fmCur, fStart);
-if (compTau > 0) {
-otModDepth.gain.setTargetAtTime(0.0, fStart, compTau);
-otModDepth.gain.linearRampToValueAtTime(0.0, fStart + stopSpan);
-} else {
-otModDepth.gain.linearRampToValueAtTime(0.0, fStart + safeFast);
-}
+scheduleTargetFade(otModDepth.gain, 0.0, fStart, tau);
 } catch (e) {
 }
 }
-session.endTime = fStart + stopSpan + (compTau > 0 ? 0.01 : 0.06);
+session.endTime = fStart + span + 0.06;
 session.cleanupTimer = setTimeout(finishSustainStop, Math.ceil((session.endTime - fNow + 0.05) * 1000));
 };
 this.fadingSustains.add(session);
+this.syncPolyphonyHeadroom();
 session.cleanupTimer = setTimeout(finishSustainStop, Math.ceil((session.endTime - now + 0.05) * 1000));
 };
 MeditationAudioEngine.prototype.stopAll = function () {
@@ -3306,12 +3254,10 @@ clearTimeout(voice.cleanupTimer);
 voice.cleanupTimer = null;
 }
 try {
-var curGain = holdAudioParam(voice.rootGain.gain, stopStart, 0);
-voice.rootGain.gain.setValueAtTime(curGain, stopStart);
-voice.rootGain.gain.linearRampToValueAtTime(0.0, stopStart + 0.22);
+scheduleTargetFade(voice.rootGain.gain, 0.0, stopStart, 0.032);
 } catch (e) {
 }
-voice.endTime = stopStart + 0.28;
+voice.endTime = stopStart + 0.30;
 (function (v) {
 function finishStop() {
 if (ctx.state !== 'closed' && ctx.currentTime < v.endTime) {
@@ -3330,6 +3276,7 @@ v.cleanup();
 v.cleanupTimer = setTimeout(finishStop, 300);
 })(voice);
 }
+this.syncPolyphonyHeadroom();
 };
 MeditationAudioEngine.prototype.sampleAnalyser = function (targetFloatArray) {
 var out = this.analyserSample;
@@ -3622,6 +3569,7 @@ var rippleCtx = dom.rippleCanvas ? dom.rippleCanvas.getContext('2d') : null;
 var waveformCtx = dom.waveformCanvas ? dom.waveformCanvas.getContext('2d') : null;
 var ripples = [];
 var waveformBuffer = new Float32Array(2048);
+var waveformDisplayPeak = 0.46;
 var reducedMotionQuery = window.matchMedia
 ? window.matchMedia('(prefers-reduced-motion: reduce)')
 : { matches: false };
@@ -4792,7 +4740,7 @@ rippleCtx.stroke();
 }
 rippleCtx.restore();
 }
-function drawLiveWaveform(accentRgb, energy, hasAudio) {
+function drawLiveWaveform(accentRgb, energy, hasAudio, dtFactor) {
 if (!waveformCtx) {
 return;
 }
@@ -4800,6 +4748,7 @@ var cssWidth = waveformMetrics.cssWidth;
 var cssHeight = waveformMetrics.cssHeight;
 var dpr = waveformMetrics.dpr;
 var midY = cssHeight / 2;
+var dt = typeof dtFactor === 'number' ? dtFactor : 1;
 waveformCtx.save();
 waveformCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 waveformCtx.clearRect(0, 0, cssWidth, cssHeight);
@@ -4819,32 +4768,76 @@ waveformCtx.restore();
 return;
 }
 if (!hasAudio) {
+waveformDisplayPeak = 0.46;
 waveformCtx.restore();
 return;
 }
-var searchLimit = Math.floor(waveformBuffer.length / 2);
-var triggerIdx = 0;
+var bufLen = waveformBuffer.length;
+var framePeak = 0;
+for (var p = 0; p < bufLen; p++) {
+var ap = Math.abs(waveformBuffer[p]);
+if (ap > framePeak) {
+framePeak = ap;
+}
+}
+if (framePeak > waveformDisplayPeak) {
+waveformDisplayPeak = framePeak;
+} else {
+waveformDisplayPeak = Math.max(
+0.46,
+waveformDisplayPeak - (waveformDisplayPeak - 0.46) * Math.min(1, 0.008 * dt)
+);
+}
+var windowSamples = 768;
+var searchLimit = Math.max(1, bufLen - windowSamples - 1);
+var armLevel = -Math.max(0.004, framePeak * 0.35);
+var armed = false;
+var triggerIdx = -1;
+var triggerFrac = 0;
 for (var k = 1; k < searchLimit; k++) {
-if (waveformBuffer[k - 1] < 0 && waveformBuffer[k] >= 0) {
+var prev = waveformBuffer[k - 1];
+var curr = waveformBuffer[k];
+if (!armed && prev <= armLevel) {
+armed = true;
+}
+if (armed && prev < 0 && curr >= 0) {
 triggerIdx = k;
+triggerFrac = -prev / Math.max(1e-7, curr - prev);
 break;
 }
 }
-var windowSamples = Math.min(960, waveformBuffer.length - triggerIdx);
-var step = Math.max(1, Math.floor(windowSamples / Math.max(160, Math.floor(cssWidth))));
+if (triggerIdx < 0) {
+for (var k2 = 1; k2 < searchLimit; k2++) {
+var prev2 = waveformBuffer[k2 - 1];
+var curr2 = waveformBuffer[k2];
+if (prev2 < 0 && curr2 >= 0) {
+triggerIdx = k2;
+triggerFrac = -prev2 / Math.max(1e-7, curr2 - prev2);
+break;
+}
+}
+}
+if (triggerIdx < 0) {
+triggerIdx = 0;
+triggerFrac = 0;
+}
 var maxY = cssHeight * 0.44;
-var ampScale = maxY * 2.1;
+var ampScale = (maxY * 0.90) / Math.max(0.46, waveformDisplayPeak);
+var softKneeY = maxY * 0.92;
 var invSpan = cssWidth / Math.max(1, windowSamples - 1);
 waveformCtx.beginPath();
 var first = true;
-for (var i = 0; i < windowSamples; i += step) {
-var sample = waveformBuffer[triggerIdx + i];
+for (var i = 0; i < windowSamples; i++) {
+var sIdx = triggerIdx + i;
+var sample = (sIdx > 0 && sIdx < bufLen)
+? waveformBuffer[sIdx - 1] + (waveformBuffer[sIdx] - waveformBuffer[sIdx - 1]) * triggerFrac
+: waveformBuffer[Math.min(bufLen - 1, sIdx)];
 var x = i * invSpan;
 var yOffset = sample * ampScale;
-if (yOffset > maxY) {
-yOffset = maxY;
-} else if (yOffset < -maxY) {
-yOffset = -maxY;
+if (Math.abs(yOffset) > softKneeY) {
+var z = clamp(yOffset / maxY, -6, 6);
+var e2z = Math.exp(2 * z);
+yOffset = maxY * ((e2z - 1) / (e2z + 1));
 }
 var y = midY - yOffset;
 if (first) {
@@ -4872,7 +4865,7 @@ rippleCtx.setTransform(rippleMetrics.dpr, 0, 0, rippleMetrics.dpr, 0, 0);
 rippleCtx.clearRect(0, 0, rippleMetrics.cssWidth, rippleMetrics.cssHeight);
 rippleCtx.restore();
 }
-drawLiveWaveform(cachedAccentRgb, 0, false);
+drawLiveWaveform(cachedAccentRgb, 0, false, 1);
 }
 function stopVisualLoop() {
 if (rafId !== null) {
@@ -4906,7 +4899,7 @@ dtFactor = clamp((timestamp - lastFrameTime) / 16.6667, 0.25, 3);
 lastFrameTime = timestamp;
 var sample = engine.sampleAnalyser(waveformBuffer);
 drawOrbRipples(timestamp, cachedAccentRgb, sample.energy, dtFactor);
-drawLiveWaveform(cachedAccentRgb, sample.energy, sample.hasAudio);
+drawLiveWaveform(cachedAccentRgb, sample.energy, sample.hasAudio, dtFactor);
 var isBusy =
 state.sustainActive ||
 state.intervalActive ||

@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var CACHE_NAME = 'meditation-tuner-pwa-v23';
+  var CACHE_NAME = 'meditation-tuner-pwa-v24';
   var PRECACHE_URLS = [
     './index.html',
     './styles.css',

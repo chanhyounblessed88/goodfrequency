@@ -1,6 +1,6 @@
 (function () {
 'use strict';
-var CACHE_NAME = 'meditation-tuner-pwa-479186c8';
+var CACHE_NAME = 'meditation-tuner-pwa-1adb230f';
 var PRECACHE_URLS = [
 './index.html',
 './manifest.webmanifest',
