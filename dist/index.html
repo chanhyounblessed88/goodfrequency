@@ -395,6 +395,7 @@ bell: 1.65
 var TWO_STAGE_SETTLE_FRAC = 0.12;
 var MAX_ACTIVE_VOICES = 8;
 var STRIKE_LOOKAHEAD = 0.050;
+var STOP_ALL_FADE_SECONDS = 3.3;
 var RESTRIKE_DAMP = 0.48;
 var CROSS_STRIKE_DAMP = 0.56;
 var MIN_BEAT_RATE_HZ = 0;
@@ -510,6 +511,18 @@ return curve;
 function scheduleTargetFade(param, targetVal, startTime, tau) {
 param.cancelScheduledValues(startTime);
 param.setTargetAtTime(targetVal, startTime, Math.max(0.003, tau));
+}
+function computeExplicitFadeTiming(fadeSeconds) {
+var safeSec = Math.max(0.05, Number(fadeSeconds) || STOP_ALL_FADE_SECONDS);
+var tau = Math.max(0.012, safeSec / LN_1000);
+var closeTau = Math.min(0.08, Math.max(0.015, tau * 0.35));
+var closeSpan = Math.min(0.65, Math.max(0.18, closeTau * 7.5));
+return {
+fadeSec: safeSec,
+tau: tau,
+closeTau: closeTau,
+span: safeSec + closeSpan
+};
 }
 function computeSizeMix(freq) {
 return clamp(Math.log(freq / 110) / Math.log(750 / 110), 0, 1);
@@ -3263,8 +3276,9 @@ var closeTau = Math.min(0.14, Math.max(0.035, tau2 * 0.35));
 var closeSpan = Math.min(1.1, Math.max(0.45, closeTau * 7.5));
 var now = ctx.currentTime;
 var stopStart = now + 0.015;
-var fadeTau = isNaturalRelease ? tau2 : Math.max(0.015, fadeSeconds / 5.5);
-var fadeSpan = isNaturalRelease ? (stopT60 + closeSpan) : Math.max(0.14, 9.0 * fadeTau);
+var explicitFade = isNaturalRelease ? null : computeExplicitFadeTiming(fadeSeconds);
+var fadeTau = isNaturalRelease ? tau2 : explicitFade.tau;
+var fadeSpan = isNaturalRelease ? (stopT60 + closeSpan) : explicitFade.span;
 if (session.overtoneBloomGain) {
 try {
 session.overtoneBloomGain.gain.cancelScheduledValues(stopStart);
@@ -3273,7 +3287,7 @@ session.overtoneBloomGain.gain.cancelScheduledValues(stopStart);
 }
 if (session.frictionLevelGain) {
 try {
-scheduleTargetFade(session.frictionLevelGain.gain, 0.0, stopStart, isNaturalRelease ? 0.055 : Math.min(0.035, fadeTau));
+scheduleTargetFade(session.frictionLevelGain.gain, 0.0, stopStart, isNaturalRelease ? 0.055 : Math.min(0.12, fadeTau));
 } catch (e) {
 }
 }
@@ -3296,6 +3310,7 @@ session.sessionGain.gain.setTargetAtTime(0.0, stopStart + stopT60, closeTau);
 fadeSpan = stopT60 + closeSpan;
 } else {
 scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, fadeTau);
+session.sessionGain.gain.setTargetAtTime(0.0, stopStart + explicitFade.fadeSec, explicitFade.closeTau);
 }
 } catch (e) {
 }
@@ -3352,13 +3367,18 @@ var options = opts || {};
 var compTau = typeof options.complementTau === 'number' && options.complementTau > 0
 ? options.complementTau
 : 0;
-var safeFast = Math.max(0.05, typeof fastFadeSeconds === 'number' ? fastFadeSeconds : 0.22);
 var fNow = ctx.currentTime;
 var fStart = typeof options.at === 'number' ? Math.max(fNow, options.at) : (fNow + 0.015);
-var tau = compTau > 0 ? compTau : Math.max(0.015, safeFast / 5.5);
-var span = compTau > 0 ? clamp(9.0 * compTau, 0.45, 12.0) : Math.max(0.14, 9.0 * tau);
+var fFade = compTau > 0
+? null
+: computeExplicitFadeTiming(typeof fastFadeSeconds === 'number' ? fastFadeSeconds : STOP_ALL_FADE_SECONDS);
+var tau = compTau > 0 ? compTau : fFade.tau;
+var span = compTau > 0 ? clamp(9.0 * compTau, 0.45, 12.0) : fFade.span;
 try {
 scheduleTargetFade(session.sessionGain.gain, 0.0, fStart, tau);
+if (fFade) {
+session.sessionGain.gain.setTargetAtTime(0.0, fStart + fFade.fadeSec, fFade.closeTau);
+}
 } catch (e) {
 }
 if (session.overtoneBloomGain) {
@@ -3369,7 +3389,7 @@ session.overtoneBloomGain.gain.cancelScheduledValues(fStart);
 }
 if (session.frictionLevelGain) {
 try {
-scheduleTargetFade(session.frictionLevelGain.gain, 0.0, fStart, Math.min(0.035, tau));
+scheduleTargetFade(session.frictionLevelGain.gain, 0.0, fStart, Math.min(0.12, tau));
 } catch (e) {
 }
 }
@@ -3392,23 +3412,34 @@ this.fadingSustains.add(session);
 this.syncPolyphonyHeadroom();
 session.cleanupTimer = setTimeout(finishSustainStop, Math.ceil((session.endTime - now + 0.05) * 1000));
 };
-MeditationAudioEngine.prototype.stopAll = function () {
+MeditationAudioEngine.prototype.stopAll = function (fadeSeconds) {
+var explicitFade = computeExplicitFadeTiming(
+typeof fadeSeconds === 'number' ? fadeSeconds : STOP_ALL_FADE_SECONDS
+);
+var now = this.ctx ? this.ctx.currentTime : 0;
+var stopStart = now + 0.015;
+var targetEndTime = stopStart + explicitFade.span + 0.06;
 var prevFading = Array.from(this.fadingSustains);
 for (var fi = 0; fi < prevFading.length; fi++) {
-if (prevFading[fi] && typeof prevFading[fi].forceStop === 'function') {
-prevFading[fi].forceStop(0.22);
+var fs = prevFading[fi];
+if (
+fs &&
+!fs.cleaned &&
+(!fs.endTime || fs.endTime > targetEndTime + 0.08) &&
+typeof fs.forceStop === 'function'
+) {
+fs.forceStop(explicitFade.fadeSec);
 }
 }
-this.stopSustain(0.22);
+this.stopSustain(explicitFade.fadeSec);
 this.setKeepAlive(false);
 if (!this.ctx) {
 return;
 }
 var ctx = this.ctx;
-var stopStart = ctx.currentTime + 0.015;
 var voices = Array.from(this.activeVoices);
 this.fadingVoices.forEach(function (fv) {
-if (fv && !fv.cleaned && fv.endTime > stopStart + 0.28) {
+if (fv && !fv.cleaned && fv.endTime > targetEndTime) {
 voices.push(fv);
 }
 });
@@ -3422,10 +3453,11 @@ clearTimeout(voice.cleanupTimer);
 voice.cleanupTimer = null;
 }
 try {
-scheduleTargetFade(voice.rootGain.gain, 0.0, stopStart, 0.032);
+scheduleTargetFade(voice.rootGain.gain, 0.0, stopStart, explicitFade.tau);
+voice.rootGain.gain.setTargetAtTime(0.0, stopStart + explicitFade.fadeSec, explicitFade.closeTau);
 } catch (e) {
 }
-voice.endTime = stopStart + 0.30;
+voice.endTime = voice.endTime ? Math.min(voice.endTime, targetEndTime) : targetEndTime;
 (function (v) {
 function finishStop() {
 if (ctx.state !== 'closed' && ctx.currentTime < v.endTime) {
@@ -3441,7 +3473,7 @@ v.nodesToStop[k].stop();
 }
 v.cleanup();
 }
-v.cleanupTimer = setTimeout(finishStop, 300);
+v.cleanupTimer = setTimeout(finishStop, Math.max(60, Math.ceil((v.endTime - now + 0.05) * 1000)));
 })(voice);
 }
 this.syncPolyphonyHeadroom();
@@ -3497,6 +3529,7 @@ var MIN_INTERVAL = 1;
 var MAX_INTERVAL = 30;
 var MIN_DECAY = 3;
 var MAX_DECAY = 45;
+var STOP_ALL_FADE_SECONDS = 3.3;
 var MIN_FORCE = 20;
 var MAX_FORCE = 100;
 var MIN_BEAT_RATE = 0;
@@ -4225,10 +4258,10 @@ startIntervalLoop();
 }
 }
 function stopEverything() {
-stopSustainMode(0.22);
+stopSustainMode(STOP_ALL_FADE_SECONDS);
 stopIntervalLoop();
 engine.setKeepAlive(false);
-engine.stopAll();
+engine.stopAll(STOP_ALL_FADE_SECONDS);
 syncWakeLock();
 updateTriggerUI();
 announce('모든 소리를 정지했습니다.');

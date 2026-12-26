@@ -11,6 +11,7 @@
   var MAX_INTERVAL = 30;
   var MIN_DECAY = 3;
   var MAX_DECAY = 45;
+  var STOP_ALL_FADE_SECONDS = 3.3;
   var MIN_FORCE = 20;
   var MAX_FORCE = 100;
   var MIN_BEAT_RATE = 0;
@@ -805,10 +806,10 @@
   }
 
   function stopEverything() {
-    stopSustainMode(0.22);
+    stopSustainMode(STOP_ALL_FADE_SECONDS);
     stopIntervalLoop();
     engine.setKeepAlive(false);
-    engine.stopAll();
+    engine.stopAll(STOP_ALL_FADE_SECONDS);
     syncWakeLock();
     updateTriggerUI();
     announce('모든 소리를 정지했습니다.');
