@@ -13,6 +13,17 @@
     bell: { send: 0.19, preDelay: 0.026, hpf: 160, cutoff: 4600 }
   };
 
+  var STEREO_CHORUS_CONFIG = {
+    dryGain: 0.74,
+    wetGain: 0.22,
+    delaySec: 0.0117,   // 11.7 ms center delay
+    depthSec: 0.0016,   // +/- 1.6 ms modulation (10.1 ~ 13.3 ms), max +/- 4.7 cents Doppler on wet side only
+    lfoRateHz: 0.27,    // gentle 0.27 Hz drift
+    maxDelaySec: 0.05,
+    hpfHz: 140,         // keep sub/low fundamentals mono-locked
+    lpfHz: 5200         // smooth warm chorus band
+  };
+
   var MAX_ACTIVE_VOICES = 8;
   var STRIKE_LOOKAHEAD = 0.050;
   var RESTRIKE_DAMP = 0.48;
@@ -283,12 +294,12 @@
     return buffer;
   }
 
-  // Triple physically modeled phase-coherent acoustic impulse responses:
+  // Triple physically modeled orthogonal M/S stereo acoustic impulse responses:
   // - 'fork': intimate wooden meditation room (1.9s, 12 early taps)
   // - 'bowl': singing bowl resonant chamber (2.6s, 14 early taps)
   // - 'bell': resonant temple sanctuary / pavilion (3.0s, 16 early taps)
-  // Uses 2-pole crossover + identical L/R phase-locked tail/early reflections
-  // and Parseval sample-rate-invariant L2 normalization (0.00 deg wet IPD).
+  // Uses 2-pole crossover, decorrelated M/S tail (0.78 * mid +/- 0.62 * side),
+  // alternating-polarity staggered L/R early reflections, and per-channel Parseval L2 normalization.
   function createAcousticIR(ctx, kind) {
     var isBell = kind === 'bell';
     var isBowl = kind === 'bowl';
@@ -299,7 +310,9 @@
     var left = buffer.getChannelData(0);
     var right = buffer.getChannelData(1);
 
-    var rngC = createSeededRandom(isBell ? 0xC71AC91B : (isBowl ? 0xB879C818 : 0xF62AC612));
+    var baseSeed = isBell ? 0xC71AC91B : (isBowl ? 0xB879C818 : 0xF62AC612);
+    var rngM = createSeededRandom(baseSeed);
+    var rngS = createSeededRandom((baseSeed ^ 0x51A7E3D9) >>> 0);
 
     var lowCut = isBell ? 300 : (isBowl ? 320 : 340);
     var highCut = isBell ? 1500 : (isBowl ? 1650 : 1850);
@@ -329,26 +342,38 @@
     var eMid = wMid;
     var eHigh = wHigh;
 
-    var lp1Ca = 0, lp1Cb = 0, lp2Ca = 0, lp2Cb = 0;
+    var lp1Ma = 0, lp1Mb = 0, lp2Ma = 0, lp2Mb = 0;
+    var lp1Sa = 0, lp1Sb = 0, lp2Sa = 0, lp2Sb = 0;
 
     for (var i = 0; i < length; i++) {
       var onset = 1 - eOnset;
 
-      var nC = rngC() * 2 - 1;
-      lp1Ca += aLow * (nC - lp1Ca); lp1Cb += aLow * (lp1Ca - lp1Cb);
-      lp2Ca += aHigh * (nC - lp2Ca); lp2Cb += aHigh * (lp2Ca - lp2Cb);
-      var lowC = lp1Cb;
-      var midC = lp2Cb - lp1Cb;
-      var hiC = nC - lp2Cb;
+      var nM = rngM() * 2 - 1;
+      lp1Ma += aLow * (nM - lp1Ma); lp1Mb += aLow * (lp1Ma - lp1Mb);
+      lp2Ma += aHigh * (nM - lp2Ma); lp2Mb += aHigh * (lp2Ma - lp2Mb);
+      var lowM = lp1Mb;
+      var midM = lp2Mb - lp1Mb;
+      var hiM = nM - lp2Mb;
 
-      left[i] = onset * (lowC * eLow + midC * eMid + hiC * eHigh);
+      var nS = rngS() * 2 - 1;
+      lp1Sa += aLow * (nS - lp1Sa); lp1Sb += aLow * (lp1Sa - lp1Sb);
+      lp2Sa += aHigh * (nS - lp2Sa); lp2Sb += aHigh * (lp2Sa - lp2Sb);
+      var lowS = lp1Sb;
+      var midS = lp2Sb - lp1Sb;
+      var hiS = nS - lp2Sb;
+
+      var mVal = onset * (lowM * eLow + midM * eMid + hiM * eHigh);
+      var sVal = onset * (lowS * (eLow * 0.55) + midS * eMid + hiS * eHigh);
+      left[i] = 0.78 * mVal + 0.62 * sVal;
+      right[i] = 0.78 * mVal - 0.62 * sVal;
+
       eOnset *= dOnset;
       eLow *= dLow;
       eMid *= dMid;
       eHigh *= dHigh;
     }
 
-    // Restored 12/14/16 early reflection taps (phase-matched L/R to prevent binaural IPD twist at beat troughs)
+    // Alternating-polarity staggered L/R early reflection taps to break static dual-speaker comb peaks
     var earlyTaps = isBell
       ? [
           { ms: 12.1, gain: 0.24 }, { ms: 16.4, gain: 0.21 }, { ms: 20.8, gain: 0.18 }, { ms: 25.3, gain: 0.17 },
@@ -373,41 +398,55 @@
     var tapLen = Math.min(length, Math.max(8, Math.floor(sr * 0.0022)));
     for (var ti = 0; ti < earlyTaps.length; ti++) {
       var tap = earlyTaps[ti];
-      var baseIdx = Math.floor((tap.ms / 1000) * sr);
-      if (baseIdx >= length - 2) {
-        continue;
-      }
-      var g = tap.gain * 0.7071;
-      var s = 0;
-      for (var k = 0; k < tapLen; k++) {
-        var pos = baseIdx + k;
-        if (pos >= length) {
-          break;
+      var signL = (ti % 2 === 0) ? 1 : -1;
+      var signR = ((ti + 1) % 3 !== 0) ? 1 : -1;
+      var staggerMs = 1.4 + (ti % 3) * 0.65;
+      var msL = tap.ms;
+      var msR = Math.max(0.5, tap.ms + ((ti % 2 === 0) ? staggerMs : -staggerMs * 0.7));
+      var targets = [
+        { ch: left, ms: msL, sign: signL },
+        { ch: right, ms: msR, sign: signR }
+      ];
+      for (var ci = 0; ci < 2; ci++) {
+        var tCfg = targets[ci];
+        var baseIdx = Math.floor((tCfg.ms / 1000) * sr);
+        if (baseIdx < 0 || baseIdx >= length - 2) {
+          continue;
         }
-        var imp = k === 0 ? 1 : 0;
-        s += tapLpAlpha * (imp * g - s);
-        left[pos] += s;
+        var g = tap.gain * 0.7071 * tCfg.sign;
+        var s = 0;
+        for (var k = 0; k < tapLen; k++) {
+          var pos = baseIdx + k;
+          if (pos >= length) {
+            break;
+          }
+          var imp = k === 0 ? 1 : 0;
+          s += tapLpAlpha * (imp * g - s);
+          tCfg.ch[pos] += s;
+        }
       }
     }
 
-    // Parseval sample-rate-invariant L2 normalization and tail taper
-    var sumSq = 0;
-    for (var j = 0; j < length; j++) {
-      sumSq += left[j] * left[j];
-    }
-    var l2 = Math.sqrt(sumSq);
+    // Per-channel Parseval sample-rate-invariant L2 normalization and tail taper
     var targetL2 = 0.20 * Math.sqrt(48000 / sr);
-    var scale = l2 > 1e-9 ? targetL2 / l2 : 1;
     var fadeSamples = Math.min(length, Math.floor(sr * (isBell ? 0.008 : 0.005)));
-
-    for (var n = 0; n < length; n++) {
-      var mult = scale;
-      if (n >= length - fadeSamples) {
-        mult *= (length - 1 - n) / Math.max(1, fadeSamples);
+    var channels = [left, right];
+    for (var cIdx = 0; cIdx < 2; cIdx++) {
+      var ch = channels[cIdx];
+      var sumSq = 0;
+      for (var j = 0; j < length; j++) {
+        sumSq += ch[j] * ch[j];
       }
-      left[n] *= mult;
+      var l2 = Math.sqrt(sumSq);
+      var scale = l2 > 1e-9 ? targetL2 / l2 : 1;
+      for (var n = 0; n < length; n++) {
+        var mult = scale;
+        if (n >= length - fadeSamples) {
+          mult *= (length - 1 - n) / Math.max(1, fadeSamples);
+        }
+        ch[n] *= mult;
+      }
     }
-    right.set(left);
 
     return buffer;
   }
@@ -710,6 +749,9 @@
   function MeditationAudioEngine() {
     this.ctx = null;
     this.dryBus = null;
+    this.dryPathGain = null;
+    this.chorusNodes = null;
+    this.stereoMode = 'chorus';
     this.wetBuses = {
       fork: null,
       bowl: null,
@@ -767,6 +809,8 @@
     if (this.ctx && this.ctx.state === 'closed') {
       this.ctx = null;
       this.dryBus = null;
+      this.dryPathGain = null;
+      this.chorusNodes = null;
       this.masterBus = null;
       this.masterGain = null;
       this.safetyLimiter = null;
@@ -794,6 +838,8 @@
       this.dryBus = pinStereoNode(ctx.createGain());
       this.dryBus.gain.value = 1.0;
 
+      this.dryPathGain = pinStereoNode(ctx.createGain());
+
       this.masterBus = pinStereoNode(ctx.createGain());
       this.masterBus.gain.value = 1.0;
 
@@ -808,7 +854,65 @@
       this.analyser.fftSize = 2048;
       this.analyser.smoothingTimeConstant = 0.72;
 
-      this.dryBus.connect(this.masterBus);
+      var chorusInput = ctx.createGain();
+      chorusInput.channelCount = 1;
+      chorusInput.channelCountMode = 'explicit';
+      chorusInput.channelInterpretation = 'speakers';
+
+      var chorusHPF = ctx.createBiquadFilter();
+      chorusHPF.type = 'highpass';
+      chorusHPF.frequency.value = STEREO_CHORUS_CONFIG.hpfHz;
+      chorusHPF.Q.value = 0.707;
+
+      var chorusLPF = ctx.createBiquadFilter();
+      chorusLPF.type = 'lowpass';
+      chorusLPF.frequency.value = STEREO_CHORUS_CONFIG.lpfHz;
+      chorusLPF.Q.value = 0.65;
+
+      var chorusDelay = ctx.createDelay(STEREO_CHORUS_CONFIG.maxDelaySec);
+      chorusDelay.delayTime.setValueAtTime(STEREO_CHORUS_CONFIG.delaySec, ctx.currentTime);
+
+      var chorusLfo = ctx.createOscillator();
+      chorusLfo.type = 'sine';
+      chorusLfo.frequency.setValueAtTime(STEREO_CHORUS_CONFIG.lfoRateHz, ctx.currentTime);
+
+      var chorusLfoDepth = ctx.createGain();
+      chorusLfoDepth.gain.setValueAtTime(STEREO_CHORUS_CONFIG.depthSec, ctx.currentTime);
+
+      var chorusSideL = ctx.createGain();
+      var chorusSideR = ctx.createGain();
+      var chorusMerger = ctx.createChannelMerger(2);
+
+      this.dryBus.connect(this.dryPathGain);
+      this.dryPathGain.connect(this.masterBus);
+
+      this.dryBus.connect(chorusInput);
+      chorusInput.connect(chorusHPF);
+      chorusHPF.connect(chorusLPF);
+      chorusLPF.connect(chorusDelay);
+      chorusLfo.connect(chorusLfoDepth);
+      chorusLfoDepth.connect(chorusDelay.delayTime);
+      chorusLfo.start(ctx.currentTime);
+
+      chorusDelay.connect(chorusSideL);
+      chorusDelay.connect(chorusSideR);
+      chorusSideL.connect(chorusMerger, 0, 0);
+      chorusSideR.connect(chorusMerger, 0, 1);
+      chorusMerger.connect(this.masterBus);
+
+      this.chorusNodes = {
+        input: chorusInput,
+        hpf: chorusHPF,
+        lpf: chorusLPF,
+        delay: chorusDelay,
+        lfo: chorusLfo,
+        lfoDepth: chorusLfoDepth,
+        sideL: chorusSideL,
+        sideR: chorusSideR,
+        merger: chorusMerger
+      };
+      this.applyStereoMode(true);
+
       this.masterBus.connect(this.masterGain);
       this.masterGain.connect(this.safetyLimiter);
       this.safetyLimiter.connect(this.analyser);
@@ -824,6 +928,41 @@
     return Promise.resolve(this.ctx);
   };
 
+  MeditationAudioEngine.prototype.applyStereoMode = function (immediate) {
+    if (!this.ctx || !this.dryPathGain || !this.chorusNodes || !this.masterBus) {
+      return;
+    }
+    var mode = this.stereoMode;
+    var targetDry = mode === 'chorus' ? STEREO_CHORUS_CONFIG.dryGain : 1.0;
+    var targetSide = mode === 'chorus' ? STEREO_CHORUS_CONFIG.wetGain : 0.0;
+    var targetChannels = mode === 'mono' ? 1 : 2;
+    if (this.masterBus.channelCount !== targetChannels) {
+      this.masterBus.channelCount = targetChannels;
+    }
+    if (immediate) {
+      this.dryPathGain.gain.value = targetDry;
+      this.chorusNodes.sideL.gain.value = targetSide;
+      this.chorusNodes.sideR.gain.value = -targetSide;
+    } else {
+      var now = this.ctx.currentTime;
+      this.dryPathGain.gain.setTargetAtTime(targetDry, now, 0.03);
+      this.chorusNodes.sideL.gain.setTargetAtTime(targetSide, now, 0.03);
+      this.chorusNodes.sideR.gain.setTargetAtTime(-targetSide, now, 0.03);
+    }
+  };
+
+  MeditationAudioEngine.prototype.setStereoMode = function (mode) {
+    if (mode !== 'chorus' && mode !== 'dry-stereo' && mode !== 'mono') {
+      return;
+    }
+    this.stereoMode = mode;
+    this.applyStereoMode(false);
+  };
+
+  MeditationAudioEngine.prototype.getStereoMode = function () {
+    return this.stereoMode;
+  };
+
   MeditationAudioEngine.prototype.ensureWetBus = function (timbre) {
     var key = (timbre === 'bell' || timbre === 'bowl') ? timbre : 'fork';
     var cached = this.wetBuses[key];
@@ -833,7 +972,7 @@
     var ctx = this.ctx;
     var cfg = WET_BUS_CONFIG[key];
 
-    var send = ctx.createGain();
+    var send = pinStereoNode(ctx.createGain());
     send.gain.value = cfg.send;
 
     var preDelay = ctx.createDelay(0.1);
@@ -1273,7 +1412,9 @@
       self.ensureWetBus(activeTimbre);
       self.ensureNoiseBuffer();
       var now = ctx.currentTime;
-      var baseTime = now + STRIKE_LOOKAHEAD;
+      var baseLat = (typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency)) ? ctx.baseLatency : 0;
+      var strikeLookahead = clamp(Math.max(STRIKE_LOOKAHEAD, baseLat + 0.028), STRIKE_LOOKAHEAD, 0.090);
+      var baseTime = now + strikeLookahead;
       var nyquistLimit = ctx.sampleRate * 0.45;
       var decay = self.decaySeconds;
 
@@ -1333,7 +1474,7 @@
           preFreq = Math.fround(partialFreq);
           osc.frequency.setValueAtTime(partialFreq, now);
         }
-        var minMargin = Math.min(0.024, Math.max(0.004, startAt - now - 1 / Math.max(20, preFreq) - 0.001));
+        var minMargin = Math.min(Math.max(0.024, baseLat + 0.010), Math.max(0.004, startAt - now - 1 / Math.max(20, preFreq) - 0.001));
         var oscStart = Math.min(startAt, phaseLockedStart(startAt, preFreq, targetCycles, now + minMargin));
 
         var env = ctx.createGain();
@@ -2385,7 +2526,9 @@
         self.ensureFrictionBuffer();
       }
       var now = ctx.currentTime;
-      var startAt = now + 0.032;
+      var baseLat = (typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency)) ? ctx.baseLatency : 0;
+      var sustainLookahead = clamp(baseLat + 0.036, 0.042, 0.095);
+      var startAt = now + sustainLookahead;
 
       if (self.fadingSustains.size > 0) {
         var prevFading = Array.from(self.fadingSustains);
@@ -2526,7 +2669,7 @@
         var targetCycles = isBeatTwin
           ? self.getPhaseReference(targetFreq, startAt, mainFreq)
           : self.getPhaseReference(targetFreq, startAt);
-        var minMargin = Math.min(0.020, Math.max(0.003, startAt - now - 1 / Math.max(20, targetFreq) - 0.001));
+        var minMargin = Math.min(Math.max(0.020, baseLat + 0.008), Math.max(0.004, startAt - now - 1 / Math.max(20, targetFreq) - 0.001));
         var rawOscStart = phaseLockedStart(startAt, targetFreq, targetCycles, now + minMargin);
         var needsSoftStart = rawOscStart > startAt || (1 / Math.max(20, targetFreq)) > (startAt - now - 0.003);
         var oscStart = needsSoftStart ? startAt : Math.min(startAt, rawOscStart);
