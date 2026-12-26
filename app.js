@@ -2,7 +2,7 @@
   'use strict';
 
   var MIN_FREQ = 40;
-  var MAX_FREQ = 1200;
+  var MAX_FREQ = 1024;
   var LOW_FREQ_WARN_HZ = 200;
   var DEFAULT_FREQ = 432;
   var SLIDER_MAX = 1000;
@@ -20,36 +20,36 @@
   var LOG_CURVE_K = 3;
   var CURVE_SLIDER_MAX = 1000;
   var NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-  var DEFAULT_HELPER_TEXT = '40 ~ 1200 Hz 범위에서 소수점 첫째 자리까지 직접 입력할 수 있습니다.';
+  var DEFAULT_HELPER_TEXT = '40 ~ 1024 Hz 범위에서 소수점 첫째 자리까지 직접 입력할 수 있습니다.';
   var STORAGE_KEY = 'meditation_freq_gen_v1';
-  var STORAGE_SCHEMA_VERSION = 3;
+  var STORAGE_SCHEMA_VERSION = 4;
   var DEFAULT_PROFILES = {
     fork: {
       mode: 'strike',
-      decay: 18,
+      decay: 12,
       strikeForce: 68,
       beatRate: 0.50,
       beatDepth: 55,
       bodySize: 50,
-      intervalSeconds: 20
+      intervalSeconds: 14
     },
     bowl: {
       mode: 'sustain',
-      decay: 28,
+      decay: 18,
       strikeForce: 65,
       beatRate: 1.05,
       beatDepth: 75,
       bodySize: 50,
-      intervalSeconds: 25
+      intervalSeconds: 20
     },
     bell: {
       mode: 'strike',
-      decay: 36,
+      decay: 24,
       strikeForce: 76,
       beatRate: 0.75,
       beatDepth: 72,
       bodySize: 50,
-      intervalSeconds: 30
+      intervalSeconds: 26
     }
   };
   var ACCENT_RGB_BY_TIMBRE = {
@@ -311,9 +311,24 @@
         state.muted = parsed.muted;
       }
       var hasV2OrNewerProfiles = parsed.version >= 2 && parsed.profiles && typeof parsed.profiles === 'object';
+      var legacyV3Defaults = {
+        fork: { decay: 18, intervalSeconds: 20 },
+        bowl: { decay: 28, intervalSeconds: 25 },
+        bell: { decay: 36, intervalSeconds: 30 }
+      };
       ['fork', 'bowl', 'bell'].forEach(function (tKey) {
         if (hasV2OrNewerProfiles) {
-          state.profiles[tKey] = sanitizeProfile(parsed.profiles[tKey], DEFAULT_PROFILES[tKey]);
+          var profile = sanitizeProfile(parsed.profiles[tKey], DEFAULT_PROFILES[tKey]);
+          if (parsed.version < 4) {
+            var oldDef = legacyV3Defaults[tKey];
+            if (oldDef && profile.decay === oldDef.decay) {
+              profile.decay = DEFAULT_PROFILES[tKey].decay;
+            }
+            if (oldDef && profile.intervalSeconds === oldDef.intervalSeconds) {
+              profile.intervalSeconds = DEFAULT_PROFILES[tKey].intervalSeconds;
+            }
+          }
+          state.profiles[tKey] = profile;
         } else {
           state.profiles[tKey] = cloneDefaultProfile(tKey);
           if (parsed.bodySizes && typeof parsed.bodySizes === 'object') {
@@ -949,6 +964,8 @@
     var isZeroRate = !isDisabled && state.beatRate <= 0.001;
 
     if (dom.beatStatusBadge) {
+      var showBadge = isDisabled || isZeroRate;
+      dom.beatStatusBadge.hidden = !showBadge;
       dom.beatStatusBadge.classList.toggle('is-disabled', isDisabled);
       dom.beatStatusBadge.classList.toggle('is-paused', isZeroRate);
       if (isDisabled) {
@@ -956,7 +973,7 @@
       } else if (isZeroRate) {
         dom.beatStatusBadge.textContent = '0 Hz · 정지';
       } else {
-        dom.beatStatusBadge.textContent = '작동 중';
+        dom.beatStatusBadge.textContent = '';
       }
     }
 

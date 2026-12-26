@@ -144,6 +144,10 @@
       </div>
 
       <div class="preset-grid" role="group" aria-label="추천 주파수 프리셋">
+        <button type="button" class="preset-btn" data-freq="40" data-label="감마 집중" aria-pressed="false">
+          <span class="preset-hz">40 Hz</span>
+          <span class="preset-name">감마 집중</span>
+        </button>
         <button type="button" class="preset-btn" data-freq="128" data-label="그라운딩" aria-pressed="false">
           <span class="preset-hz">128 Hz</span>
           <span class="preset-name">그라운딩</span>
@@ -156,9 +160,17 @@
           <span class="preset-hz">174 Hz</span>
           <span class="preset-name">안정·이완</span>
         </button>
+        <button type="button" class="preset-btn" data-freq="285" data-label="회복·균형" aria-pressed="false">
+          <span class="preset-hz">285 Hz</span>
+          <span class="preset-name">회복·균형</span>
+        </button>
         <button type="button" class="preset-btn" data-freq="396" data-label="긴장 완화" aria-pressed="false">
           <span class="preset-hz">396 Hz</span>
           <span class="preset-name">긴장 완화</span>
+        </button>
+        <button type="button" class="preset-btn" data-freq="417" data-label="전환·정화" aria-pressed="false">
+          <span class="preset-hz">417 Hz</span>
+          <span class="preset-name">전환·정화</span>
         </button>
         <button type="button" class="preset-btn is-active" data-freq="432" data-label="자연 조화" aria-pressed="true">
           <span class="preset-hz">432 Hz</span>
@@ -184,6 +196,10 @@
           <span class="preset-hz">963 Hz</span>
           <span class="preset-name">고요·각성</span>
         </button>
+        <button type="button" class="preset-btn" data-freq="1024" data-label="옥타브 공명" aria-pressed="false">
+          <span class="preset-hz">1024 Hz</span>
+          <span class="preset-name">옥타브 공명</span>
+        </button>
       </div>
     </section>
 
@@ -194,14 +210,14 @@
       </div>
 
       <div class="slider-block">
-        <label for="freq-slider" class="sr-only">주파수 슬라이더 (40~1200 Hz)</label>
+        <label for="freq-slider" class="sr-only">주파수 슬라이더 (40~1024 Hz)</label>
         <input type="range" id="freq-slider" class="range-input freq-slider" min="0" max="1000" step="1" value="500">
         <div id="freq-scale-ticks" class="scale-ticks freq-scale-ticks" aria-hidden="true">
           <span data-freq="40" style="--tick-ratio: 0; --tick-pct: 0%;">40 Hz</span>
-          <span data-freq="200" style="--tick-ratio: 0.245602; --tick-pct: 24.56%;">200 Hz</span>
+          <span data-freq="200" style="--tick-ratio: 0.229439; --tick-pct: 22.94%;">200 Hz</span>
           <span data-freq="432" style="--tick-ratio: 0.500000; --tick-pct: 50.00%;">432 Hz</span>
-          <span data-freq="750" style="--tick-ratio: 0.748636; --tick-pct: 74.86%;">750 Hz</span>
-          <span data-freq="1200" style="--tick-ratio: 1; --tick-pct: 100%;">1200 Hz</span>
+          <span data-freq="700" style="--tick-ratio: 0.752038; --tick-pct: 75.20%;">700 Hz</span>
+          <span data-freq="1024" style="--tick-ratio: 1; --tick-pct: 100%;">1024 Hz</span>
         </div>
       </div>
 
@@ -209,7 +225,7 @@
         <div class="number-input-group">
           <label for="freq-input" class="input-label">직접 입력</label>
           <div class="input-shell">
-            <input type="number" id="freq-input" class="freq-input" min="40" max="1200" step="0.1" inputmode="decimal" value="432.0" aria-describedby="freq-helper">
+            <input type="number" id="freq-input" class="freq-input" min="40" max="1024" step="0.1" inputmode="decimal" value="432.0" aria-describedby="freq-helper">
             <span class="input-unit">Hz</span>
           </div>
         </div>
@@ -224,7 +240,7 @@
         </div>
       </div>
 
-      <p id="freq-helper" class="freq-helper" role="status">40 ~ 1200 Hz 범위에서 소수점 첫째 자리까지 직접 입력할 수 있습니다.</p>
+      <p id="freq-helper" class="freq-helper" role="status">40 ~ 1024 Hz 범위에서 소수점 첫째 자리까지 직접 입력할 수 있습니다.</p>
     </section>
 
     <section class="card sound-controls-section" aria-label="음량 및 여운 설정">
@@ -254,9 +270,9 @@
         <div class="control-item">
           <div class="control-header">
             <label for="decay-slider" id="decay-label" class="control-label">여운 길이</label>
-            <span id="decay-value" class="control-value">18초</span>
+            <span id="decay-value" class="control-value">12초</span>
           </div>
-          <input type="range" id="decay-slider" class="range-input" min="3" max="45" step="1" value="18">
+          <input type="range" id="decay-slider" class="range-input" min="3" max="45" step="1" value="12">
         </div>
 
         <div class="control-item">
@@ -271,7 +287,7 @@
       <div class="beating-block" aria-label="맥놀이 설정">
         <div class="control-header">
           <span class="control-label">맥놀이</span>
-          <span id="beat-status-badge" class="beat-status-badge" aria-live="polite">작동 중</span>
+          <span id="beat-status-badge" class="beat-status-badge" aria-live="polite" hidden></span>
         </div>
 
         <div class="beat-presets" role="group" aria-label="맥놀이 프리셋">
@@ -370,6 +386,13 @@ maxDelaySec: 0.05,
 hpfHz: 140,
 lpfHz: 5200
 };
+var LN_1000 = Math.log(1000);
+var TWO_STAGE_DECAY_K = {
+fork: 1.20,
+bowl: 1.45,
+bell: 1.65
+};
+var TWO_STAGE_SETTLE_FRAC = 0.12;
 var MAX_ACTIVE_VOICES = 8;
 var STRIKE_LOOKAHEAD = 0.050;
 var RESTRIKE_DAMP = 0.48;
@@ -495,7 +518,17 @@ function computeEffectiveSizeMix(freq, bodyShift) {
 return clamp(computeSizeMix(freq) - (bodyShift || 0) * 0.58, 0, 1);
 }
 function computeBodyTauMult(bodyShift) {
-return 1 + (bodyShift || 0) * 0.20;
+return 1 + (bodyShift || 0) * 0.18;
+}
+function computeFreqDecayMult(freq, timbre) {
+var f = clamp(Number(freq) || 432, 40, 1024);
+if (timbre === 'fork') {
+return clamp(Math.pow(432 / f, 0.28), 0.66, 1.32);
+}
+if (timbre === 'bowl') {
+return clamp(Math.pow(432 / f, 0.25), 0.68, 1.28);
+}
+return clamp(Math.pow(432 / f, 0.26), 0.66, 1.30);
 }
 function computeBodyBeatMult(bodyShift) {
 return Math.pow(0.72, bodyShift || 0);
@@ -610,7 +643,7 @@ function createAcousticIR(ctx, kind) {
 var isBell = kind === 'bell';
 var isBowl = kind === 'bowl';
 var sr = ctx.sampleRate;
-var duration = isBell ? 3.0 : (isBowl ? 2.6 : 1.9);
+var duration = isBell ? 2.8 : (isBowl ? 2.3 : 1.7);
 var length = Math.max(1, Math.floor(sr * duration));
 var buffer = ctx.createBuffer(2, length, sr);
 var left = buffer.getChannelData(0);
@@ -623,9 +656,9 @@ var highCut = isBell ? 1500 : (isBowl ? 1650 : 1850);
 var aLow = 1 - Math.exp((-2 * Math.PI * lowCut) / sr);
 var aHigh = 1 - Math.exp((-2 * Math.PI * highCut) / sr);
 var onsetTau = isBell ? 0.032 : (isBowl ? 0.028 : 0.020);
-var tauLow = isBell ? 0.95 : (isBowl ? 0.85 : 0.65);
-var tauMid = isBell ? 0.45 : (isBowl ? 0.44 : 0.36);
-var tauHigh = isBell ? 0.20 : (isBowl ? 0.19 : 0.16);
+var tauLow = isBell ? 0.48 : (isBowl ? 0.36 : 0.24);
+var tauMid = isBell ? 0.32 : (isBowl ? 0.24 : 0.16);
+var tauHigh = isBell ? 0.15 : (isBowl ? 0.12 : 0.08);
 var wLow = isBell ? 0.46 : (isBowl ? 0.45 : 0.44);
 var wMid = isBell ? 0.36 : (isBowl ? 0.37 : 0.38);
 var wHigh = 0.20;
@@ -1037,7 +1070,7 @@ this.noiseBuffer = null;
 this.frictionBuffer = null;
 this.timbre = 'fork';
 this.volume = 0.65;
-this.decaySeconds = 18;
+this.decaySeconds = 12;
 this.strikeForce = 0.68;
 this.beatRate = DEFAULT_BEAT_BY_TIMBRE.fork.rate;
 this.beatDepth = DEFAULT_BEAT_BY_TIMBRE.fork.depth;
@@ -1629,8 +1662,11 @@ return null;
 var delay = opts.delay || 0;
 var startAt = baseTime + delay;
 var attackSec = Math.max(0.0018, opts.attack);
-var endAmp = Math.max(0.000015, peakAmp * 0.0002);
-var useTwoStage = Boolean(opts.twoStage) && tauSec > 1.6;
+var t60 = Math.max(0.02, tauSec * LN_1000);
+var rawEndAmp = Math.max(0.00001, peakAmp * 0.0004);
+var t60Amp = Math.max(rawEndAmp * 2, peakAmp * 0.001);
+var endAmp = Math.min(t60Amp * 0.5, rawEndAmp);
+var useTwoStage = Boolean(opts.twoStage) && t60 > 2.5;
 var rampSec;
 var osc = ctx.createOscillator();
 osc.type = 'sine';
@@ -1660,18 +1696,23 @@ env.gain.setValueAtTime(0.0, now);
 env.gain.setValueAtTime(0.0, startAt);
 env.gain.linearRampToValueAtTime(peakAmp, startAt + attackSec);
 if (useTwoStage) {
-var settleFactor = lerp(0.84, 0.54, clamp((tauSec - 1.6) / 8.5, 0, 1));
-var settleSec = clamp(tauSec * 0.26, 0.45, 2.6);
-var settleAmp = Math.max(endAmp * 1.5, peakAmp * settleFactor);
-var tailRampSec = Math.max(0.05, tauSec * Math.log(settleAmp / endAmp));
-rampSec = settleSec + tailRampSec;
+var stageK = opts.twoStageK || TWO_STAGE_DECAY_K[activeTimbre] || 1.35;
+var settleSec = t60 * TWO_STAGE_SETTLE_FRAC;
+var tau2 = (t60 * (1 + (stageK - 1) * TWO_STAGE_SETTLE_FRAC)) / LN_1000;
+var tau1 = tau2 / stageK;
+var settleAmp = Math.max(t60Amp * 1.5, peakAmp * Math.exp(-settleSec / tau1));
+var tailExtra = Math.min(0.95, tau2 * Math.log(t60Amp / endAmp));
+rampSec = t60 + tailExtra;
 env.gain.exponentialRampToValueAtTime(settleAmp, startAt + attackSec + settleSec);
+env.gain.exponentialRampToValueAtTime(t60Amp, startAt + attackSec + t60);
 env.gain.exponentialRampToValueAtTime(endAmp, startAt + attackSec + rampSec);
 } else {
-rampSec = Math.max(0.02, tauSec * Math.log(peakAmp / endAmp));
+var tailExtraSingle = Math.min(0.85, tauSec * Math.log(t60Amp / endAmp));
+rampSec = t60 + tailExtraSingle;
+env.gain.exponentialRampToValueAtTime(t60Amp, startAt + attackSec + t60);
 env.gain.exponentialRampToValueAtTime(endAmp, startAt + attackSec + rampSec);
 }
-env.gain.linearRampToValueAtTime(0.0, startAt + attackSec + rampSec + 0.08);
+env.gain.linearRampToValueAtTime(0.0, startAt + attackSec + rampSec + 0.12);
 if (typeof opts.pan === 'number' && opts.pan !== 0) {
 var panner = createStereoPanner(ctx, opts.pan);
 env.connect(panner);
@@ -1681,12 +1722,12 @@ nodesToDisconnect.push(panner);
 env.connect(targetNode);
 }
 osc.connect(env);
-var stopTime = Math.max(oscStart + 0.01, startAt + attackSec + rampSec + 0.12);
+var stopTime = Math.max(oscStart + 0.01, startAt + attackSec + rampSec + 0.16);
 osc.start(oscStart);
 osc.stop(stopTime);
 nodesToStop.push(osc);
 nodesToDisconnect.push(osc, env);
-var totalSpan = delay + attackSec + rampSec + 0.12;
+var totalSpan = delay + attackSec + rampSec + 0.16;
 if (totalSpan > maxDuration) {
 maxDuration = totalSpan;
 }
@@ -1708,7 +1749,6 @@ schedulePartial(targetNode, twinOpts);
 }
 }
 }
-var otScale = Math.pow(decay / 12, 0.45);
 if (activeTimbre === 'bell') {
 var bellBodyShift = self.getBodySize('bell');
 var bellTauMult = computeBodyTauMult(bellBodyShift);
@@ -1717,9 +1757,9 @@ var bellUpperMult = Math.pow(0.76, bellBodyShift);
 actualForce = clamp(requestedForce * (0.95 + Math.random() * 0.10), 0.18, 1.0);
 var velAmp = 0.26 + 0.74 * Math.pow(actualForce, 1.28);
 var sizeMix = computeEffectiveSizeMix(safeFreq, bellBodyShift);
-var bellTau0 = (decay / 5.6) * bellTauMult;
-var bellOtScale = Math.pow(decay / 12, 0.72);
-var bellOtTau0 = (12 / 3.4) * bellOtScale * bellTauMult;
+var bellT60 = decay * computeFreqDecayMult(safeFreq, 'bell') * bellTauMult;
+var bellTau0 = bellT60 / LN_1000;
+var bellOtTau0 = bellTau0 * 0.85;
 actualBeatHz = computeActiveBeatHz(self, safeFreq, 'bell', bellBodyShift);
 if (self._legacyBeatingMode) {
 actualBeatHz *= (0.94 + Math.random() * 0.12);
@@ -2075,8 +2115,9 @@ var bowlUpperMult = Math.pow(0.76, bowlBodyShift);
 actualForce = clamp(requestedForce * (0.95 + Math.random() * 0.10), 0.18, 1.0);
 var bowlVelAmp = 0.26 + 0.74 * Math.pow(actualForce, 1.25);
 var bowlSizeMix = computeEffectiveSizeMix(safeFreq, bowlBodyShift);
-var bowlTau0 = (decay / 5.4) * bowlTauMult;
-var bowlOtTau0 = (12 / 6.0) * otScale * bowlTauMult;
+var bowlT60 = decay * computeFreqDecayMult(safeFreq, 'bowl') * bowlTauMult;
+var bowlTau0 = bowlT60 / LN_1000;
+var bowlOtTau0 = bowlTau0 * 0.90;
 actualBeatHz = computeActiveBeatHz(self, safeFreq, 'bowl', bowlBodyShift);
 if (self._legacyBeatingMode) {
 actualBeatHz *= (0.94 + Math.random() * 0.12);
@@ -2261,8 +2302,9 @@ var angleFactor = 0.72 + Math.random() * 0.56;
 var forkVelAmp = 0.26 + 0.74 * Math.pow(actualForce, 1.28);
 var forkBaseSizeMix = computeSizeMix(safeFreq);
 var forkSizeMix = computeEffectiveSizeMix(safeFreq, forkBodyShift);
-var forkTau0 = (decay / 5.7) * forkTauMult;
-var forkOtTau0 = (12 / 6.4) * otScale * forkTauMult;
+var forkT60 = decay * computeFreqDecayMult(safeFreq, 'fork') * forkTauMult;
+var forkTau0 = forkT60 / LN_1000;
+var forkOtTau0 = forkTau0 * 0.90;
 actualBeatHz = computeActiveBeatHz(self, safeFreq, 'fork', forkBodyShift);
 if (self._legacyBeatingMode) {
 actualBeatHz *= (0.92 + Math.random() * 0.16);
@@ -2350,7 +2392,7 @@ pan: 0.02
 }, forkSizeMix, actualBeatHz, forkBeatDepth, forkHasBeating);
 var clangRatio = lerp(6.21, 6.14, forkSizeMix);
 var clangFreq = safeFreq * clangRatio;
-var clangTau = clamp(forkOtTau0 * 0.068, 0.08, 0.55) * (0.75 + 0.40 * actualForce);
+var clangTau = clamp(forkOtTau0 * 0.068, 0.05, 0.38) * (0.75 + 0.40 * actualForce);
 var clangPeak = lerp(0.135, 0.068, forkBaseSizeMix) * Math.pow(actualForce, 1.85) * angleFactor * forkVelAmp * airRolloff(clangFreq) * forkClangMult;
 if (clangFreq < nyquistLimit && clangPeak >= 0.0001) {
 scheduleBeatPair(forkStage, 'clang', {
@@ -3211,16 +3253,18 @@ session.cleanupTimer = null;
 var self = this;
 var ctx = this.ctx;
 var isNaturalRelease = typeof fadeSeconds !== 'number';
-var baseDiv = session.timbre === 'bowl' ? 5.4 : (session.timbre === 'bell' ? 5.6 : 5.7);
 var bodyTauMult = computeBodyTauMult(this.getBodySize(session.timbre));
-var stopTau = (this.decaySeconds / baseDiv) * bodyTauMult;
-var otScale = Math.pow(this.decaySeconds / 12, 0.45);
-var targetEnd = 0.0002;
+var stopT60 = this.decaySeconds * computeFreqDecayMult(this.sustainFreq, session.timbre) * bodyTauMult;
+var stageK = TWO_STAGE_DECAY_K[session.timbre] || 1.35;
+var settleSec = stopT60 * TWO_STAGE_SETTLE_FRAC;
+var tau2 = (stopT60 * (1 + (stageK - 1) * TWO_STAGE_SETTLE_FRAC)) / LN_1000;
+var tau1 = tau2 / stageK;
+var closeTau = Math.min(0.14, Math.max(0.035, tau2 * 0.35));
+var closeSpan = Math.min(1.1, Math.max(0.45, closeTau * 7.5));
 var now = ctx.currentTime;
 var stopStart = now + 0.015;
-var useTwoStage = isNaturalRelease && stopTau > 1.6;
-var fadeTau = isNaturalRelease ? stopTau : Math.max(0.015, fadeSeconds / 5.5);
-var fadeSpan = isNaturalRelease ? clamp(9.0 * stopTau, 1.2, 135.0) : Math.max(0.14, 9.0 * fadeTau);
+var fadeTau = isNaturalRelease ? tau2 : Math.max(0.015, fadeSeconds / 5.5);
+var fadeSpan = isNaturalRelease ? (stopT60 + closeSpan) : Math.max(0.14, 9.0 * fadeTau);
 if (session.overtoneBloomGain) {
 try {
 session.overtoneBloomGain.gain.cancelScheduledValues(stopStart);
@@ -3236,8 +3280,7 @@ scheduleTargetFade(session.frictionLevelGain.gain, 0.0, stopStart, isNaturalRele
 var otModDepth = session.overtoneOrbitDepthGain || session.overtoneLfoDepth;
 if (isNaturalRelease && session.overtoneBus) {
 try {
-var otScaleSess = session.timbre === 'bell' ? Math.pow(this.decaySeconds / 12, 0.72) : otScale;
-var otTau = (12 / baseDiv) * otScaleSess * bodyTauMult * (session.timbre === 'bowl' ? 0.34 : (session.timbre === 'bell' ? 0.36 : 0.30));
+var otTau = tau2 * (session.timbre === 'bowl' ? 0.34 : (session.timbre === 'bell' ? 0.36 : 0.30));
 scheduleTargetFade(session.overtoneBus.gain, 0.0, stopStart, otTau);
 if (otModDepth) {
 scheduleTargetFade(otModDepth.gain, 0.0, stopStart, otTau);
@@ -3246,12 +3289,11 @@ scheduleTargetFade(otModDepth.gain, 0.0, stopStart, otTau);
 }
 }
 try {
-if (isNaturalRelease && useTwoStage) {
-var settleTau = stopTau * 0.72;
-var settleSec = clamp(stopTau * 0.26, 0.45, 2.6);
-scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, settleTau);
-session.sessionGain.gain.setTargetAtTime(0.0, stopStart + settleSec, stopTau);
-fadeSpan = settleSec + clamp(8.5 * stopTau, 1.0, 130.0);
+if (isNaturalRelease) {
+scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, tau1);
+session.sessionGain.gain.setTargetAtTime(0.0, stopStart + settleSec, tau2);
+session.sessionGain.gain.setTargetAtTime(0.0, stopStart + stopT60, closeTau);
+fadeSpan = stopT60 + closeSpan;
 } else {
 scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, fadeTau);
 }
@@ -3446,7 +3488,7 @@ global.MeditationAudioEngine = MeditationAudioEngine;
 (function () {
 'use strict';
 var MIN_FREQ = 40;
-var MAX_FREQ = 1200;
+var MAX_FREQ = 1024;
 var LOW_FREQ_WARN_HZ = 200;
 var DEFAULT_FREQ = 432;
 var SLIDER_MAX = 1000;
@@ -3464,36 +3506,36 @@ var MAX_BEAT_DEPTH = 100;
 var LOG_CURVE_K = 3;
 var CURVE_SLIDER_MAX = 1000;
 var NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-var DEFAULT_HELPER_TEXT = '40 ~ 1200 Hz 범위에서 소수점 첫째 자리까지 직접 입력할 수 있습니다.';
+var DEFAULT_HELPER_TEXT = '40 ~ 1024 Hz 범위에서 소수점 첫째 자리까지 직접 입력할 수 있습니다.';
 var STORAGE_KEY = 'meditation_freq_gen_v1';
-var STORAGE_SCHEMA_VERSION = 3;
+var STORAGE_SCHEMA_VERSION = 4;
 var DEFAULT_PROFILES = {
 fork: {
 mode: 'strike',
-decay: 18,
+decay: 12,
 strikeForce: 68,
 beatRate: 0.50,
 beatDepth: 55,
 bodySize: 50,
-intervalSeconds: 20
+intervalSeconds: 14
 },
 bowl: {
 mode: 'sustain',
-decay: 28,
+decay: 18,
 strikeForce: 65,
 beatRate: 1.05,
 beatDepth: 75,
 bodySize: 50,
-intervalSeconds: 25
+intervalSeconds: 20
 },
 bell: {
 mode: 'strike',
-decay: 36,
+decay: 24,
 strikeForce: 76,
 beatRate: 0.75,
 beatDepth: 72,
 bodySize: 50,
-intervalSeconds: 30
+intervalSeconds: 26
 }
 };
 var ACCENT_RGB_BY_TIMBRE = {
@@ -3739,9 +3781,24 @@ if (typeof parsed.muted === 'boolean') {
 state.muted = parsed.muted;
 }
 var hasV2OrNewerProfiles = parsed.version >= 2 && parsed.profiles && typeof parsed.profiles === 'object';
+var legacyV3Defaults = {
+fork: { decay: 18, intervalSeconds: 20 },
+bowl: { decay: 28, intervalSeconds: 25 },
+bell: { decay: 36, intervalSeconds: 30 }
+};
 ['fork', 'bowl', 'bell'].forEach(function (tKey) {
 if (hasV2OrNewerProfiles) {
-state.profiles[tKey] = sanitizeProfile(parsed.profiles[tKey], DEFAULT_PROFILES[tKey]);
+var profile = sanitizeProfile(parsed.profiles[tKey], DEFAULT_PROFILES[tKey]);
+if (parsed.version < 4) {
+var oldDef = legacyV3Defaults[tKey];
+if (oldDef && profile.decay === oldDef.decay) {
+profile.decay = DEFAULT_PROFILES[tKey].decay;
+}
+if (oldDef && profile.intervalSeconds === oldDef.intervalSeconds) {
+profile.intervalSeconds = DEFAULT_PROFILES[tKey].intervalSeconds;
+}
+}
+state.profiles[tKey] = profile;
 } else {
 state.profiles[tKey] = cloneDefaultProfile(tKey);
 if (parsed.bodySizes && typeof parsed.bodySizes === 'object') {
@@ -4308,6 +4365,8 @@ function syncBeatStatusUI() {
 var isDisabled = state.beatDepth <= 0;
 var isZeroRate = !isDisabled && state.beatRate <= 0.001;
 if (dom.beatStatusBadge) {
+var showBadge = isDisabled || isZeroRate;
+dom.beatStatusBadge.hidden = !showBadge;
 dom.beatStatusBadge.classList.toggle('is-disabled', isDisabled);
 dom.beatStatusBadge.classList.toggle('is-paused', isZeroRate);
 if (isDisabled) {
@@ -4315,7 +4374,7 @@ dom.beatStatusBadge.textContent = '비활성 · 깊이 0%';
 } else if (isZeroRate) {
 dom.beatStatusBadge.textContent = '0 Hz · 정지';
 } else {
-dom.beatStatusBadge.textContent = '작동 중';
+dom.beatStatusBadge.textContent = '';
 }
 }
 if (dom.beatRateSlider) {

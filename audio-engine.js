@@ -24,6 +24,14 @@
     lpfHz: 5200         // smooth warm chorus band
   };
 
+  var LN_1000 = Math.log(1000); // 6.907755... (-60 dB acoustic T60 constant)
+  var TWO_STAGE_DECAY_K = {
+    fork: 1.20,
+    bowl: 1.45,
+    bell: 1.65
+  };
+  var TWO_STAGE_SETTLE_FRAC = 0.12;
+
   var MAX_ACTIVE_VOICES = 8;
   var STRIKE_LOOKAHEAD = 0.050;
   var RESTRIKE_DAMP = 0.48;
@@ -167,7 +175,18 @@
   }
 
   function computeBodyTauMult(bodyShift) {
-    return 1 + (bodyShift || 0) * 0.20;
+    return 1 + (bodyShift || 0) * 0.18;
+  }
+
+  function computeFreqDecayMult(freq, timbre) {
+    var f = clamp(Number(freq) || 432, 40, 1024);
+    if (timbre === 'fork') {
+      return clamp(Math.pow(432 / f, 0.28), 0.66, 1.32);
+    }
+    if (timbre === 'bowl') {
+      return clamp(Math.pow(432 / f, 0.25), 0.68, 1.28);
+    }
+    return clamp(Math.pow(432 / f, 0.26), 0.66, 1.30);
   }
 
   function computeBodyBeatMult(bodyShift) {
@@ -304,7 +323,7 @@
     var isBell = kind === 'bell';
     var isBowl = kind === 'bowl';
     var sr = ctx.sampleRate;
-    var duration = isBell ? 3.0 : (isBowl ? 2.6 : 1.9);
+    var duration = isBell ? 2.8 : (isBowl ? 2.3 : 1.7);
     var length = Math.max(1, Math.floor(sr * duration));
     var buffer = ctx.createBuffer(2, length, sr);
     var left = buffer.getChannelData(0);
@@ -320,9 +339,9 @@
     var aHigh = 1 - Math.exp((-2 * Math.PI * highCut) / sr);
 
     var onsetTau = isBell ? 0.032 : (isBowl ? 0.028 : 0.020);
-    var tauLow = isBell ? 0.95 : (isBowl ? 0.85 : 0.65);
-    var tauMid = isBell ? 0.45 : (isBowl ? 0.44 : 0.36);
-    var tauHigh = isBell ? 0.20 : (isBowl ? 0.19 : 0.16);
+    var tauLow = isBell ? 0.48 : (isBowl ? 0.36 : 0.24);
+    var tauMid = isBell ? 0.32 : (isBowl ? 0.24 : 0.16);
+    var tauHigh = isBell ? 0.15 : (isBowl ? 0.12 : 0.08);
     var wLow = isBell ? 0.46 : (isBowl ? 0.45 : 0.44);
     var wMid = isBell ? 0.36 : (isBowl ? 0.37 : 0.38);
     var wHigh = 0.20;
@@ -768,7 +787,7 @@
 
     this.timbre = 'fork';
     this.volume = 0.65;
-    this.decaySeconds = 18;
+    this.decaySeconds = 12;
     this.strikeForce = 0.68;
     this.beatRate = DEFAULT_BEAT_BY_TIMBRE.fork.rate;
     this.beatDepth = DEFAULT_BEAT_BY_TIMBRE.fork.depth;
@@ -1449,8 +1468,11 @@
         var delay = opts.delay || 0;
         var startAt = baseTime + delay;
         var attackSec = Math.max(0.0018, opts.attack);
-        var endAmp = Math.max(0.000015, peakAmp * 0.0002);
-        var useTwoStage = Boolean(opts.twoStage) && tauSec > 1.6;
+        var t60 = Math.max(0.02, tauSec * LN_1000);
+        var rawEndAmp = Math.max(0.00001, peakAmp * 0.0004);
+        var t60Amp = Math.max(rawEndAmp * 2, peakAmp * 0.001);
+        var endAmp = Math.min(t60Amp * 0.5, rawEndAmp);
+        var useTwoStage = Boolean(opts.twoStage) && t60 > 2.5;
         var rampSec;
 
         var osc = ctx.createOscillator();
@@ -1482,18 +1504,23 @@
         env.gain.setValueAtTime(0.0, startAt);
         env.gain.linearRampToValueAtTime(peakAmp, startAt + attackSec);
         if (useTwoStage) {
-          var settleFactor = lerp(0.84, 0.54, clamp((tauSec - 1.6) / 8.5, 0, 1));
-          var settleSec = clamp(tauSec * 0.26, 0.45, 2.6);
-          var settleAmp = Math.max(endAmp * 1.5, peakAmp * settleFactor);
-          var tailRampSec = Math.max(0.05, tauSec * Math.log(settleAmp / endAmp));
-          rampSec = settleSec + tailRampSec;
+          var stageK = opts.twoStageK || TWO_STAGE_DECAY_K[activeTimbre] || 1.35;
+          var settleSec = t60 * TWO_STAGE_SETTLE_FRAC;
+          var tau2 = (t60 * (1 + (stageK - 1) * TWO_STAGE_SETTLE_FRAC)) / LN_1000;
+          var tau1 = tau2 / stageK;
+          var settleAmp = Math.max(t60Amp * 1.5, peakAmp * Math.exp(-settleSec / tau1));
+          var tailExtra = Math.min(0.95, tau2 * Math.log(t60Amp / endAmp));
+          rampSec = t60 + tailExtra;
           env.gain.exponentialRampToValueAtTime(settleAmp, startAt + attackSec + settleSec);
+          env.gain.exponentialRampToValueAtTime(t60Amp, startAt + attackSec + t60);
           env.gain.exponentialRampToValueAtTime(endAmp, startAt + attackSec + rampSec);
         } else {
-          rampSec = Math.max(0.02, tauSec * Math.log(peakAmp / endAmp));
+          var tailExtraSingle = Math.min(0.85, tauSec * Math.log(t60Amp / endAmp));
+          rampSec = t60 + tailExtraSingle;
+          env.gain.exponentialRampToValueAtTime(t60Amp, startAt + attackSec + t60);
           env.gain.exponentialRampToValueAtTime(endAmp, startAt + attackSec + rampSec);
         }
-        env.gain.linearRampToValueAtTime(0.0, startAt + attackSec + rampSec + 0.08);
+        env.gain.linearRampToValueAtTime(0.0, startAt + attackSec + rampSec + 0.12);
 
         if (typeof opts.pan === 'number' && opts.pan !== 0) {
           var panner = createStereoPanner(ctx, opts.pan);
@@ -1506,13 +1533,13 @@
 
         osc.connect(env);
 
-        var stopTime = Math.max(oscStart + 0.01, startAt + attackSec + rampSec + 0.12);
+        var stopTime = Math.max(oscStart + 0.01, startAt + attackSec + rampSec + 0.16);
         osc.start(oscStart);
         osc.stop(stopTime);
 
         nodesToStop.push(osc);
         nodesToDisconnect.push(osc, env);
-        var totalSpan = delay + attackSec + rampSec + 0.12;
+        var totalSpan = delay + attackSec + rampSec + 0.16;
         if (totalSpan > maxDuration) {
           maxDuration = totalSpan;
         }
@@ -1536,8 +1563,6 @@
         }
       }
 
-      var otScale = Math.pow(decay / 12, 0.45);
-
       if (activeTimbre === 'bell') {
         var bellBodyShift = self.getBodySize('bell');
         var bellTauMult = computeBodyTauMult(bellBodyShift);
@@ -1546,9 +1571,9 @@
         actualForce = clamp(requestedForce * (0.95 + Math.random() * 0.10), 0.18, 1.0);
         var velAmp = 0.26 + 0.74 * Math.pow(actualForce, 1.28);
         var sizeMix = computeEffectiveSizeMix(safeFreq, bellBodyShift);
-        var bellTau0 = (decay / 5.6) * bellTauMult;
-        var bellOtScale = Math.pow(decay / 12, 0.72);
-        var bellOtTau0 = (12 / 3.4) * bellOtScale * bellTauMult;
+        var bellT60 = decay * computeFreqDecayMult(safeFreq, 'bell') * bellTauMult;
+        var bellTau0 = bellT60 / LN_1000;
+        var bellOtTau0 = bellTau0 * 0.85;
         actualBeatHz = computeActiveBeatHz(self, safeFreq, 'bell', bellBodyShift);
         if (self._legacyBeatingMode) {
           actualBeatHz *= (0.94 + Math.random() * 0.12);
@@ -1960,8 +1985,9 @@
         actualForce = clamp(requestedForce * (0.95 + Math.random() * 0.10), 0.18, 1.0);
         var bowlVelAmp = 0.26 + 0.74 * Math.pow(actualForce, 1.25);
         var bowlSizeMix = computeEffectiveSizeMix(safeFreq, bowlBodyShift);
-        var bowlTau0 = (decay / 5.4) * bowlTauMult;
-        var bowlOtTau0 = (12 / 6.0) * otScale * bowlTauMult;
+        var bowlT60 = decay * computeFreqDecayMult(safeFreq, 'bowl') * bowlTauMult;
+        var bowlTau0 = bowlT60 / LN_1000;
+        var bowlOtTau0 = bowlTau0 * 0.90;
         actualBeatHz = computeActiveBeatHz(self, safeFreq, 'bowl', bowlBodyShift);
         if (self._legacyBeatingMode) {
           actualBeatHz *= (0.94 + Math.random() * 0.12);
@@ -2175,8 +2201,9 @@
         var forkVelAmp = 0.26 + 0.74 * Math.pow(actualForce, 1.28);
         var forkBaseSizeMix = computeSizeMix(safeFreq);
         var forkSizeMix = computeEffectiveSizeMix(safeFreq, forkBodyShift);
-        var forkTau0 = (decay / 5.7) * forkTauMult;
-        var forkOtTau0 = (12 / 6.4) * otScale * forkTauMult;
+        var forkT60 = decay * computeFreqDecayMult(safeFreq, 'fork') * forkTauMult;
+        var forkTau0 = forkT60 / LN_1000;
+        var forkOtTau0 = forkTau0 * 0.90;
         actualBeatHz = computeActiveBeatHz(self, safeFreq, 'fork', forkBodyShift);
         if (self._legacyBeatingMode) {
           actualBeatHz *= (0.92 + Math.random() * 0.16);
@@ -2284,7 +2311,7 @@
         // Euler-Bernoulli 1st clang doublet (~6.14 - 6.21x)
         var clangRatio = lerp(6.21, 6.14, forkSizeMix);
         var clangFreq = safeFreq * clangRatio;
-        var clangTau = clamp(forkOtTau0 * 0.068, 0.08, 0.55) * (0.75 + 0.40 * actualForce);
+        var clangTau = clamp(forkOtTau0 * 0.068, 0.05, 0.38) * (0.75 + 0.40 * actualForce);
         var clangPeak = lerp(0.135, 0.068, forkBaseSizeMix) * Math.pow(actualForce, 1.85) * angleFactor * forkVelAmp * airRolloff(clangFreq) * forkClangMult;
         if (clangFreq < nyquistLimit && clangPeak >= 0.0001) {
           scheduleBeatPair(forkStage, 'clang', {
@@ -3296,16 +3323,18 @@
     var self = this;
     var ctx = this.ctx;
     var isNaturalRelease = typeof fadeSeconds !== 'number';
-    var baseDiv = session.timbre === 'bowl' ? 5.4 : (session.timbre === 'bell' ? 5.6 : 5.7);
     var bodyTauMult = computeBodyTauMult(this.getBodySize(session.timbre));
-    var stopTau = (this.decaySeconds / baseDiv) * bodyTauMult;
-    var otScale = Math.pow(this.decaySeconds / 12, 0.45);
-    var targetEnd = 0.0002;
+    var stopT60 = this.decaySeconds * computeFreqDecayMult(this.sustainFreq, session.timbre) * bodyTauMult;
+    var stageK = TWO_STAGE_DECAY_K[session.timbre] || 1.35;
+    var settleSec = stopT60 * TWO_STAGE_SETTLE_FRAC;
+    var tau2 = (stopT60 * (1 + (stageK - 1) * TWO_STAGE_SETTLE_FRAC)) / LN_1000;
+    var tau1 = tau2 / stageK;
+    var closeTau = Math.min(0.14, Math.max(0.035, tau2 * 0.35));
+    var closeSpan = Math.min(1.1, Math.max(0.45, closeTau * 7.5));
     var now = ctx.currentTime;
     var stopStart = now + 0.015;
-    var useTwoStage = isNaturalRelease && stopTau > 1.6;
-    var fadeTau = isNaturalRelease ? stopTau : Math.max(0.015, fadeSeconds / 5.5);
-    var fadeSpan = isNaturalRelease ? clamp(9.0 * stopTau, 1.2, 135.0) : Math.max(0.14, 9.0 * fadeTau);
+    var fadeTau = isNaturalRelease ? tau2 : Math.max(0.015, fadeSeconds / 5.5);
+    var fadeSpan = isNaturalRelease ? (stopT60 + closeSpan) : Math.max(0.14, 9.0 * fadeTau);
 
     if (session.overtoneBloomGain) {
       try {
@@ -3327,8 +3356,7 @@
 
     if (isNaturalRelease && session.overtoneBus) {
       try {
-        var otScaleSess = session.timbre === 'bell' ? Math.pow(this.decaySeconds / 12, 0.72) : otScale;
-        var otTau = (12 / baseDiv) * otScaleSess * bodyTauMult * (session.timbre === 'bowl' ? 0.34 : (session.timbre === 'bell' ? 0.36 : 0.30));
+        var otTau = tau2 * (session.timbre === 'bowl' ? 0.34 : (session.timbre === 'bell' ? 0.36 : 0.30));
         scheduleTargetFade(session.overtoneBus.gain, 0.0, stopStart, otTau);
         if (otModDepth) {
           scheduleTargetFade(otModDepth.gain, 0.0, stopStart, otTau);
@@ -3339,12 +3367,11 @@
     }
 
     try {
-      if (isNaturalRelease && useTwoStage) {
-        var settleTau = stopTau * 0.72;
-        var settleSec = clamp(stopTau * 0.26, 0.45, 2.6);
-        scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, settleTau);
-        session.sessionGain.gain.setTargetAtTime(0.0, stopStart + settleSec, stopTau);
-        fadeSpan = settleSec + clamp(8.5 * stopTau, 1.0, 130.0);
+      if (isNaturalRelease) {
+        scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, tau1);
+        session.sessionGain.gain.setTargetAtTime(0.0, stopStart + settleSec, tau2);
+        session.sessionGain.gain.setTargetAtTime(0.0, stopStart + stopT60, closeTau);
+        fadeSpan = stopT60 + closeSpan;
       } else {
         scheduleTargetFade(session.sessionGain.gain, 0.0, stopStart, fadeTau);
       }
