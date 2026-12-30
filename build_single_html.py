@@ -503,6 +503,19 @@ def build_package() -> None:
     print(f"Total dist/ size:        {total_dist_bytes:,} bytes ({total_dist_bytes / 1024:.1f} KiB)")
     print("All packaging assertions passed.")
 
+    # Automatically mirror offline bundle and launcher icon into android/ if present
+    android_main = ROOT / "android" / "app" / "src" / "main"
+    if android_main.is_dir():
+        www_dir = android_main / "assets" / "www"
+        www_dir.mkdir(parents=True, exist_ok=True)
+        (www_dir / "index.html").write_bytes(html_bytes)
+        (www_dir / ICON_FILENAME).write_bytes(icon_png)
+        mipmap_dir = android_main / "res" / "mipmap-xxxhdpi"
+        mipmap_dir.mkdir(parents=True, exist_ok=True)
+        (mipmap_dir / "ic_launcher.png").write_bytes(icon_png)
+        (mipmap_dir / "ic_launcher_round.png").write_bytes(icon_png)
+        print(f"Synced offline assets to: {www_dir}")
+
 
 if __name__ == "__main__":
     build_package()

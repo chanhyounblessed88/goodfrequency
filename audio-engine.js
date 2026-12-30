@@ -3576,6 +3576,151 @@
     this.syncPolyphonyHeadroom();
   };
 
+  MeditationAudioEngine.prototype.shutdown = function () {
+    this.sustainRequestId += 1;
+    this.keepAliveRequestId += 1;
+    this.sustainPending = false;
+    this.keepAliveWanted = false;
+
+    function disposeSustain(sess) {
+      if (!sess) {
+        return;
+      }
+      sess.stopping = true;
+      sess.cleaned = true;
+      if (sess.cleanupTimer) {
+        clearTimeout(sess.cleanupTimer);
+        sess.cleanupTimer = null;
+      }
+      if (sess.oscillators) {
+        for (var i = 0; i < sess.oscillators.length; i++) {
+          try {
+            sess.oscillators[i].osc.stop();
+          } catch (e) {
+            // Already stopped
+          }
+        }
+      }
+      if (sess.frictionSrc) {
+        try {
+          sess.frictionSrc.stop();
+        } catch (e) {
+          // Already stopped
+        }
+      }
+      if (sess.lfos) {
+        for (var k = 0; k < sess.lfos.length; k++) {
+          try {
+            sess.lfos[k].stop();
+          } catch (e) {
+            // Already stopped
+          }
+        }
+      }
+      if (sess.nodes) {
+        for (var j = 0; j < sess.nodes.length; j++) {
+          try {
+            sess.nodes[j].disconnect();
+          } catch (e) {
+            // Already disconnected
+          }
+        }
+      }
+    }
+
+    function disposeVoice(v) {
+      if (!v) {
+        return;
+      }
+      v.evicting = true;
+      v.cleaned = true;
+      if (v.cleanupTimer) {
+        clearTimeout(v.cleanupTimer);
+        v.cleanupTimer = null;
+      }
+      if (v.nodesToStop) {
+        for (var i = 0; i < v.nodesToStop.length; i++) {
+          try {
+            v.nodesToStop[i].stop();
+          } catch (e) {
+            // Already stopped
+          }
+        }
+      }
+      if (v.nodesToDisconnect) {
+        for (var j = 0; j < v.nodesToDisconnect.length; j++) {
+          try {
+            v.nodesToDisconnect[j].disconnect();
+          } catch (e) {
+            // Already disconnected
+          }
+        }
+      }
+    }
+
+    if (this.sustainSession) {
+      disposeSustain(this.sustainSession);
+      this.sustainSession = null;
+    }
+    this.fadingSustains.forEach(disposeSustain);
+    this.fadingSustains.clear();
+    this.activeVoices.forEach(disposeVoice);
+    this.activeVoices.clear();
+    this.fadingVoices.forEach(disposeVoice);
+    this.fadingVoices.clear();
+
+    if (this.keepAliveNodes) {
+      try {
+        this.keepAliveNodes.osc.stop();
+      } catch (e) {
+        // Already stopped
+      }
+      try {
+        this.keepAliveNodes.osc.disconnect();
+      } catch (e) {
+        // Already disconnected
+      }
+      try {
+        this.keepAliveNodes.gain.disconnect();
+      } catch (e) {
+        // Already disconnected
+      }
+      this.keepAliveNodes = null;
+    }
+
+    if (this.chorusNodes && this.chorusNodes.lfo) {
+      try {
+        this.chorusNodes.lfo.stop();
+      } catch (e) {
+        // Already stopped
+      }
+    }
+
+    var ctx = this.ctx;
+    this.ctx = null;
+    this.dryBus = null;
+    this.dryPathGain = null;
+    this.chorusNodes = null;
+    this.masterBus = null;
+    this.masterGain = null;
+    this.safetyLimiter = null;
+    this.analyser = null;
+    this.wetBuses = { fork: null, bowl: null, bell: null };
+    this.noiseBuffer = null;
+    this.frictionBuffer = null;
+
+    if (ctx && ctx.state !== 'closed' && typeof ctx.close === 'function') {
+      try {
+        var closeRes = ctx.close();
+        if (closeRes && typeof closeRes.catch === 'function') {
+          closeRes.catch(function () {});
+        }
+      } catch (e) {
+        // Ignore close errors
+      }
+    }
+  };
+
   MeditationAudioEngine.prototype.sampleAnalyser = function (targetFloatArray) {
     var out = this.analyserSample;
     if (!this.analyser || !this.ctx || this.ctx.state !== 'running' || !targetFloatArray) {

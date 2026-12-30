@@ -3478,6 +3478,132 @@ v.cleanupTimer = setTimeout(finishStop, Math.max(60, Math.ceil((v.endTime - now 
 }
 this.syncPolyphonyHeadroom();
 };
+MeditationAudioEngine.prototype.shutdown = function () {
+this.sustainRequestId += 1;
+this.keepAliveRequestId += 1;
+this.sustainPending = false;
+this.keepAliveWanted = false;
+function disposeSustain(sess) {
+if (!sess) {
+return;
+}
+sess.stopping = true;
+sess.cleaned = true;
+if (sess.cleanupTimer) {
+clearTimeout(sess.cleanupTimer);
+sess.cleanupTimer = null;
+}
+if (sess.oscillators) {
+for (var i = 0; i < sess.oscillators.length; i++) {
+try {
+sess.oscillators[i].osc.stop();
+} catch (e) {
+}
+}
+}
+if (sess.frictionSrc) {
+try {
+sess.frictionSrc.stop();
+} catch (e) {
+}
+}
+if (sess.lfos) {
+for (var k = 0; k < sess.lfos.length; k++) {
+try {
+sess.lfos[k].stop();
+} catch (e) {
+}
+}
+}
+if (sess.nodes) {
+for (var j = 0; j < sess.nodes.length; j++) {
+try {
+sess.nodes[j].disconnect();
+} catch (e) {
+}
+}
+}
+}
+function disposeVoice(v) {
+if (!v) {
+return;
+}
+v.evicting = true;
+v.cleaned = true;
+if (v.cleanupTimer) {
+clearTimeout(v.cleanupTimer);
+v.cleanupTimer = null;
+}
+if (v.nodesToStop) {
+for (var i = 0; i < v.nodesToStop.length; i++) {
+try {
+v.nodesToStop[i].stop();
+} catch (e) {
+}
+}
+}
+if (v.nodesToDisconnect) {
+for (var j = 0; j < v.nodesToDisconnect.length; j++) {
+try {
+v.nodesToDisconnect[j].disconnect();
+} catch (e) {
+}
+}
+}
+}
+if (this.sustainSession) {
+disposeSustain(this.sustainSession);
+this.sustainSession = null;
+}
+this.fadingSustains.forEach(disposeSustain);
+this.fadingSustains.clear();
+this.activeVoices.forEach(disposeVoice);
+this.activeVoices.clear();
+this.fadingVoices.forEach(disposeVoice);
+this.fadingVoices.clear();
+if (this.keepAliveNodes) {
+try {
+this.keepAliveNodes.osc.stop();
+} catch (e) {
+}
+try {
+this.keepAliveNodes.osc.disconnect();
+} catch (e) {
+}
+try {
+this.keepAliveNodes.gain.disconnect();
+} catch (e) {
+}
+this.keepAliveNodes = null;
+}
+if (this.chorusNodes && this.chorusNodes.lfo) {
+try {
+this.chorusNodes.lfo.stop();
+} catch (e) {
+}
+}
+var ctx = this.ctx;
+this.ctx = null;
+this.dryBus = null;
+this.dryPathGain = null;
+this.chorusNodes = null;
+this.masterBus = null;
+this.masterGain = null;
+this.safetyLimiter = null;
+this.analyser = null;
+this.wetBuses = { fork: null, bowl: null, bell: null };
+this.noiseBuffer = null;
+this.frictionBuffer = null;
+if (ctx && ctx.state !== 'closed' && typeof ctx.close === 'function') {
+try {
+var closeRes = ctx.close();
+if (closeRes && typeof closeRes.catch === 'function') {
+closeRes.catch(function () {});
+}
+} catch (e) {
+}
+}
+};
 MeditationAudioEngine.prototype.sampleAnalyser = function (targetFloatArray) {
 var out = this.analyserSample;
 if (!this.analyser || !this.ctx || this.ctx.state !== 'running' || !targetFloatArray) {
@@ -3674,6 +3800,7 @@ timbre: 'fork',
 mode: DEFAULT_PROFILES.fork.mode,
 sustainActive: false,
 intervalActive: false,
+stoppingAll: false,
 intervalSeconds: DEFAULT_PROFILES.fork.intervalSeconds,
 intervalRemaining: DEFAULT_PROFILES.fork.intervalSeconds,
 intervalNextAt: 0,
@@ -3704,6 +3831,9 @@ return profile;
 }
 var saveSettingsTimerId = null;
 var isInitializing = true;
+var nativeUiVisible = !document.hidden;
+var lastNativeStateJson = '';
+var nativeAudioMonitorId = null;
 var wakeLockSentinel = null;
 var wakeLockPending = false;
 var strikeAnimTimerId = null;
@@ -4075,7 +4205,65 @@ ripples.shift();
 }
 ensureVisualLoop();
 }
+function isVisualUiVisible() {
+return !document.hidden && nativeUiVisible;
+}
+function clearNativeAudioMonitor() {
+if (nativeAudioMonitorId !== null) {
+clearInterval(nativeAudioMonitorId);
+nativeAudioMonitorId = null;
+}
+}
+function notifyNativeBridge(force) {
+if (!window.AndroidNativeBridge || typeof window.AndroidNativeBridge.onStateChanged !== 'function') {
+return;
+}
+var hasActive = Boolean(engine.hasActiveAudio());
+if (!hasActive && state.stoppingAll && !state.sustainActive && !state.intervalActive) {
+state.stoppingAll = false;
+}
+var payload = {
+mode: state.mode,
+timbre: state.timbre,
+timbreLabel: TIMBRE_LABELS[state.timbre] || TIMBRE_LABELS.fork,
+freq: state.freq,
+intervalSeconds: state.intervalSeconds,
+sustainActive: state.sustainActive,
+intervalActive: state.intervalActive,
+hasActiveAudio: hasActive,
+stopping: state.stoppingAll,
+canPlayFromNotification: state.mode === 'sustain' || state.mode === 'interval'
+};
+var json = JSON.stringify(payload);
+if (!force && json === lastNativeStateJson) {
+return;
+}
+lastNativeStateJson = json;
+try {
+window.AndroidNativeBridge.onStateChanged(json);
+} catch (e) {
+}
+}
+function ensureNativeAudioMonitor() {
+if (!window.AndroidNativeBridge) {
+return;
+}
+if (nativeAudioMonitorId !== null) {
+return;
+}
+nativeAudioMonitorId = setInterval(function () {
+var active = Boolean(engine.hasActiveAudio()) || state.sustainActive || state.intervalActive;
+if (!active) {
+state.stoppingAll = false;
+clearNativeAudioMonitor();
+notifyNativeBridge(true);
+} else {
+notifyNativeBridge(false);
+}
+}, 500);
+}
 function triggerStrike(forceOverride) {
+state.stoppingAll = false;
 var force = typeof forceOverride === 'number'
 ? clamp(forceOverride, 0.2, 1.0)
 : clamp(state.strikeForce / 100, 0.2, 1.0);
@@ -4089,7 +4277,10 @@ strikeAnimTimerId = null;
 }, 150);
 spawnRipple(0.35 + force * 0.65);
 ensureVisualLoop();
-engine.strike(state.freq, force).catch(function () {
+engine.strike(state.freq, force).then(function () {
+ensureNativeAudioMonitor();
+notifyNativeBridge(true);
+}).catch(function () {
 showHelperMessage('오디오 장치를 활성화하지 못했습니다. 페이지를 다시 클릭해 주세요.', true);
 });
 }
@@ -4146,6 +4337,7 @@ triggerStrike();
 if (opts.source !== 'init') {
 scheduleSaveSettings();
 }
+notifyNativeBridge(false);
 }
 function clearIntervalTimer() {
 if (state.intervalTimerId !== null) {
@@ -4178,6 +4370,7 @@ updateTriggerUI();
 }
 function startIntervalLoop() {
 clearIntervalTimer();
+state.stoppingAll = false;
 state.intervalActive = true;
 state.intervalRemaining = state.intervalSeconds;
 state.intervalNextAt = getNowMs() + state.intervalSeconds * 1000;
@@ -4186,6 +4379,8 @@ triggerStrike();
 updateTriggerUI();
 syncWakeLock();
 ensureVisualLoop();
+ensureNativeAudioMonitor();
+notifyNativeBridge(true);
 announce(state.intervalSeconds + '초 간격 자동 반복을 시작했습니다.');
 state.intervalTimerId = setInterval(tickIntervalLoop, 250);
 }
@@ -4200,21 +4395,28 @@ engine.setKeepAlive(false);
 state.intervalRemaining = state.intervalSeconds;
 updateTriggerUI();
 syncWakeLock();
+notifyNativeBridge(false);
 }
 function startSustainMode() {
 var actionId = ++sustainActionId;
+state.stoppingAll = false;
 state.sustainActive = true;
 spawnRipple(0.75);
 updateTriggerUI();
 syncWakeLock();
 ensureVisualLoop();
-engine.startSustain(state.freq).catch(function () {
+ensureNativeAudioMonitor();
+notifyNativeBridge(true);
+engine.startSustain(state.freq).then(function () {
+notifyNativeBridge(true);
+}).catch(function () {
 if (actionId !== sustainActionId) {
 return;
 }
 state.sustainActive = false;
 updateTriggerUI();
 syncWakeLock();
+notifyNativeBridge(true);
 showHelperMessage('오디오 장치를 활성화하지 못했습니다. 페이지를 다시 클릭해 주세요.', true);
 });
 announce(state.freq.toFixed(1) + ' 헤르츠 지속 울림을 시작했습니다.');
@@ -4228,6 +4430,8 @@ state.sustainActive = false;
 engine.stopSustain(fadeSeconds);
 updateTriggerUI();
 syncWakeLock();
+ensureNativeAudioMonitor();
+notifyNativeBridge(false);
 }
 function handleMainTrigger(event) {
 if (state.mode === 'strike') {
@@ -4258,12 +4462,18 @@ startIntervalLoop();
 }
 }
 function stopEverything() {
+var hadAudio = Boolean(engine.hasActiveAudio()) || state.sustainActive || state.intervalActive;
+state.stoppingAll = hadAudio;
 stopSustainMode(STOP_ALL_FADE_SECONDS);
 stopIntervalLoop();
 engine.setKeepAlive(false);
 engine.stopAll(STOP_ALL_FADE_SECONDS);
 syncWakeLock();
 updateTriggerUI();
+if (hadAudio) {
+ensureNativeAudioMonitor();
+}
+notifyNativeBridge(true);
 announce('모든 소리를 정지했습니다.');
 }
 function setTimbre(timbre, opts) {
@@ -4328,6 +4538,7 @@ if (!options.silent) {
 scheduleSaveSettings();
 announce((TIMBRE_LABELS[timbre] || TIMBRE_LABELS.fork) + ' 음색으로 전환했습니다.');
 }
+notifyNativeBridge(false);
 }
 function setPlaybackMode(mode, opts) {
 var options = opts || {};
@@ -4362,6 +4573,7 @@ updateTriggerUI();
 if (!options.silent) {
 scheduleSaveSettings();
 }
+notifyNativeBridge(false);
 }
 function applyVolume(syncSlider) {
 var effective = state.muted ? 0 : state.volume / 100;
@@ -4599,6 +4811,7 @@ updateTriggerUI();
 if (options.source !== 'init') {
 scheduleSaveSettings();
 }
+notifyNativeBridge(false);
 }
 function commitIntervalInput() {
 if (!dom.intervalInput) {
@@ -5095,7 +5308,7 @@ idleFrames = 0;
 setLoopStateAttr('idle');
 }
 function ensureVisualLoop() {
-if (document.hidden || rafId !== null) {
+if (!isVisualUiVisible() || rafId !== null) {
 return;
 }
 idleFrames = 0;
@@ -5105,7 +5318,7 @@ rafId = window.requestAnimationFrame(renderVisuals);
 }
 function renderVisuals(timestamp) {
 rafId = null;
-if (document.hidden) {
+if (!isVisualUiVisible()) {
 lastFrameTime = 0;
 setLoopStateAttr('idle');
 return;
@@ -5172,9 +5385,69 @@ applyBodySize(true);
 });
 window.addEventListener('pagehide', function () {
 saveSettingsNow();
+if (!window.AndroidNativeBridge) {
 engine.setKeepAlive(false);
+}
 releaseWakeLock();
 });
+window.__meditationApp = {
+playFromNotification: function () {
+if (state.mode === 'sustain') {
+if (!state.sustainActive) {
+startSustainMode();
+}
+} else if (state.mode === 'interval') {
+if (!state.intervalActive) {
+startIntervalLoop();
+}
+}
+notifyNativeBridge(true);
+},
+gentleStopFromNotification: function () {
+stopEverything();
+notifyNativeBridge(true);
+},
+forceShutdown: function () {
+clearNativeAudioMonitor();
+state.stoppingAll = false;
+sustainActionId += 1;
+state.sustainActive = false;
+stopIntervalLoop();
+releaseWakeLock();
+saveSettingsNow();
+engine.shutdown();
+stopVisualLoop();
+updateTriggerUI();
+},
+setUiVisible: function (visible) {
+nativeUiVisible = Boolean(visible);
+if (!nativeUiVisible) {
+saveSettingsNow();
+stopVisualLoop();
+return;
+}
+if (state.sustainActive || state.intervalActive || engine.hasActiveAudio()) {
+var resumed = engine.resumeIfNeeded();
+syncWakeLock();
+ensureVisualLoop();
+if (state.intervalActive) {
+resumed.then(function () {
+if (state.intervalActive && isVisualUiVisible()) {
+tickIntervalLoop();
+}
+});
+}
+}
+},
+tickIntervalFromNative: function () {
+if (state.intervalActive) {
+tickIntervalLoop();
+}
+},
+requestStateSync: function () {
+notifyNativeBridge(true);
+}
+};
 loadSavedSettings();
 ['fork', 'bowl', 'bell'].forEach(function (tKey) {
 engine.setBodySize(tKey, (state.profiles[tKey].bodySize - BODY_SIZE_CENTER) / BODY_SIZE_CENTER);
@@ -5186,6 +5459,7 @@ applyVolume(true);
 resizeAllCanvases(true);
 setLoopStateAttr('idle');
 isInitializing = false;
+notifyNativeBridge(true);
 window.addEventListener('resize', scheduleCanvasResize);
 window.addEventListener('orientationchange', scheduleCanvasResize);
 if (typeof window.ResizeObserver === 'function') {
@@ -5202,6 +5476,9 @@ canvasObserver.observe(dom.waveformCanvas);
   <script>
 (function () {
 'use strict';
+if (window.AndroidNativeBridge) {
+return;
+}
 var bar = document.getElementById('pwa-bar');
 var statusText = document.getElementById('pwa-status-text');
 var installBtn = document.getElementById('pwa-install-btn');

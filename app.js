@@ -162,6 +162,7 @@
     mode: DEFAULT_PROFILES.fork.mode,
     sustainActive: false,
     intervalActive: false,
+    stoppingAll: false,
     intervalSeconds: DEFAULT_PROFILES.fork.intervalSeconds,
     intervalRemaining: DEFAULT_PROFILES.fork.intervalSeconds,
     intervalNextAt: 0,
@@ -194,6 +195,9 @@
 
   var saveSettingsTimerId = null;
   var isInitializing = true;
+  var nativeUiVisible = !document.hidden;
+  var lastNativeStateJson = '';
+  var nativeAudioMonitorId = null;
   var wakeLockSentinel = null;
   var wakeLockPending = false;
   var strikeAnimTimerId = null;
@@ -601,7 +605,70 @@
     ensureVisualLoop();
   }
 
+  function isVisualUiVisible() {
+    return !document.hidden && nativeUiVisible;
+  }
+
+  function clearNativeAudioMonitor() {
+    if (nativeAudioMonitorId !== null) {
+      clearInterval(nativeAudioMonitorId);
+      nativeAudioMonitorId = null;
+    }
+  }
+
+  function notifyNativeBridge(force) {
+    if (!window.AndroidNativeBridge || typeof window.AndroidNativeBridge.onStateChanged !== 'function') {
+      return;
+    }
+    var hasActive = Boolean(engine.hasActiveAudio());
+    if (!hasActive && state.stoppingAll && !state.sustainActive && !state.intervalActive) {
+      state.stoppingAll = false;
+    }
+    var payload = {
+      mode: state.mode,
+      timbre: state.timbre,
+      timbreLabel: TIMBRE_LABELS[state.timbre] || TIMBRE_LABELS.fork,
+      freq: state.freq,
+      intervalSeconds: state.intervalSeconds,
+      sustainActive: state.sustainActive,
+      intervalActive: state.intervalActive,
+      hasActiveAudio: hasActive,
+      stopping: state.stoppingAll,
+      canPlayFromNotification: state.mode === 'sustain' || state.mode === 'interval'
+    };
+    var json = JSON.stringify(payload);
+    if (!force && json === lastNativeStateJson) {
+      return;
+    }
+    lastNativeStateJson = json;
+    try {
+      window.AndroidNativeBridge.onStateChanged(json);
+    } catch (e) {
+      // Ignore bridge call errors
+    }
+  }
+
+  function ensureNativeAudioMonitor() {
+    if (!window.AndroidNativeBridge) {
+      return;
+    }
+    if (nativeAudioMonitorId !== null) {
+      return;
+    }
+    nativeAudioMonitorId = setInterval(function () {
+      var active = Boolean(engine.hasActiveAudio()) || state.sustainActive || state.intervalActive;
+      if (!active) {
+        state.stoppingAll = false;
+        clearNativeAudioMonitor();
+        notifyNativeBridge(true);
+      } else {
+        notifyNativeBridge(false);
+      }
+    }, 500);
+  }
+
   function triggerStrike(forceOverride) {
+    state.stoppingAll = false;
     var force = typeof forceOverride === 'number'
       ? clamp(forceOverride, 0.2, 1.0)
       : clamp(state.strikeForce / 100, 0.2, 1.0);
@@ -617,7 +684,10 @@
 
     spawnRipple(0.35 + force * 0.65);
     ensureVisualLoop();
-    engine.strike(state.freq, force).catch(function () {
+    engine.strike(state.freq, force).then(function () {
+      ensureNativeAudioMonitor();
+      notifyNativeBridge(true);
+    }).catch(function () {
       showHelperMessage('오디오 장치를 활성화하지 못했습니다. 페이지를 다시 클릭해 주세요.', true);
     });
   }
@@ -684,6 +754,7 @@
     if (opts.source !== 'init') {
       scheduleSaveSettings();
     }
+    notifyNativeBridge(false);
   }
 
   function clearIntervalTimer() {
@@ -720,6 +791,7 @@
 
   function startIntervalLoop() {
     clearIntervalTimer();
+    state.stoppingAll = false;
     state.intervalActive = true;
     state.intervalRemaining = state.intervalSeconds;
     state.intervalNextAt = getNowMs() + state.intervalSeconds * 1000;
@@ -728,6 +800,8 @@
     updateTriggerUI();
     syncWakeLock();
     ensureVisualLoop();
+    ensureNativeAudioMonitor();
+    notifyNativeBridge(true);
     announce(state.intervalSeconds + '초 간격 자동 반복을 시작했습니다.');
 
     state.intervalTimerId = setInterval(tickIntervalLoop, 250);
@@ -744,22 +818,29 @@
     state.intervalRemaining = state.intervalSeconds;
     updateTriggerUI();
     syncWakeLock();
+    notifyNativeBridge(false);
   }
 
   function startSustainMode() {
     var actionId = ++sustainActionId;
+    state.stoppingAll = false;
     state.sustainActive = true;
     spawnRipple(0.75);
     updateTriggerUI();
     syncWakeLock();
     ensureVisualLoop();
-    engine.startSustain(state.freq).catch(function () {
+    ensureNativeAudioMonitor();
+    notifyNativeBridge(true);
+    engine.startSustain(state.freq).then(function () {
+      notifyNativeBridge(true);
+    }).catch(function () {
       if (actionId !== sustainActionId) {
         return;
       }
       state.sustainActive = false;
       updateTriggerUI();
       syncWakeLock();
+      notifyNativeBridge(true);
       showHelperMessage('오디오 장치를 활성화하지 못했습니다. 페이지를 다시 클릭해 주세요.', true);
     });
     announce(state.freq.toFixed(1) + ' 헤르츠 지속 울림을 시작했습니다.');
@@ -774,6 +855,8 @@
     engine.stopSustain(fadeSeconds);
     updateTriggerUI();
     syncWakeLock();
+    ensureNativeAudioMonitor();
+    notifyNativeBridge(false);
   }
 
   function handleMainTrigger(event) {
@@ -806,12 +889,18 @@
   }
 
   function stopEverything() {
+    var hadAudio = Boolean(engine.hasActiveAudio()) || state.sustainActive || state.intervalActive;
+    state.stoppingAll = hadAudio;
     stopSustainMode(STOP_ALL_FADE_SECONDS);
     stopIntervalLoop();
     engine.setKeepAlive(false);
     engine.stopAll(STOP_ALL_FADE_SECONDS);
     syncWakeLock();
     updateTriggerUI();
+    if (hadAudio) {
+      ensureNativeAudioMonitor();
+    }
+    notifyNativeBridge(true);
     announce('모든 소리를 정지했습니다.');
   }
 
@@ -885,6 +974,7 @@
       scheduleSaveSettings();
       announce((TIMBRE_LABELS[timbre] || TIMBRE_LABELS.fork) + ' 음색으로 전환했습니다.');
     }
+    notifyNativeBridge(false);
   }
 
   function setPlaybackMode(mode, opts) {
@@ -924,6 +1014,7 @@
     if (!options.silent) {
       scheduleSaveSettings();
     }
+    notifyNativeBridge(false);
   }
 
   function applyVolume(syncSlider) {
@@ -1186,6 +1277,7 @@
     if (options.source !== 'init') {
       scheduleSaveSettings();
     }
+    notifyNativeBridge(false);
   }
 
   function commitIntervalInput() {
@@ -1753,7 +1845,7 @@
   }
 
   function ensureVisualLoop() {
-    if (document.hidden || rafId !== null) {
+    if (!isVisualUiVisible() || rafId !== null) {
       return;
     }
     idleFrames = 0;
@@ -1764,7 +1856,7 @@
 
   function renderVisuals(timestamp) {
     rafId = null;
-    if (document.hidden) {
+    if (!isVisualUiVisible()) {
       lastFrameTime = 0;
       setLoopStateAttr('idle');
       return;
@@ -1839,9 +1931,70 @@
 
   window.addEventListener('pagehide', function () {
     saveSettingsNow();
-    engine.setKeepAlive(false);
+    if (!window.AndroidNativeBridge) {
+      engine.setKeepAlive(false);
+    }
     releaseWakeLock();
   });
+
+  window.__meditationApp = {
+    playFromNotification: function () {
+      if (state.mode === 'sustain') {
+        if (!state.sustainActive) {
+          startSustainMode();
+        }
+      } else if (state.mode === 'interval') {
+        if (!state.intervalActive) {
+          startIntervalLoop();
+        }
+      }
+      notifyNativeBridge(true);
+    },
+    gentleStopFromNotification: function () {
+      stopEverything();
+      notifyNativeBridge(true);
+    },
+    forceShutdown: function () {
+      clearNativeAudioMonitor();
+      state.stoppingAll = false;
+      sustainActionId += 1;
+      state.sustainActive = false;
+      stopIntervalLoop();
+      releaseWakeLock();
+      saveSettingsNow();
+      engine.shutdown();
+      stopVisualLoop();
+      updateTriggerUI();
+    },
+    setUiVisible: function (visible) {
+      nativeUiVisible = Boolean(visible);
+      if (!nativeUiVisible) {
+        saveSettingsNow();
+        stopVisualLoop();
+        return;
+      }
+      if (state.sustainActive || state.intervalActive || engine.hasActiveAudio()) {
+        var resumed = engine.resumeIfNeeded();
+        syncWakeLock();
+        ensureVisualLoop();
+        if (state.intervalActive) {
+          resumed.then(function () {
+            if (state.intervalActive && isVisualUiVisible()) {
+              tickIntervalLoop();
+            }
+          });
+        }
+      }
+    },
+    tickIntervalFromNative: function () {
+      if (state.intervalActive) {
+        tickIntervalLoop();
+      }
+    },
+    requestStateSync: function () {
+      notifyNativeBridge(true);
+    }
+  };
 
   // Initial sync (restore saved preferences without auto-playing sound)
   loadSavedSettings();
@@ -1855,6 +2008,7 @@
   resizeAllCanvases(true);
   setLoopStateAttr('idle');
   isInitializing = false;
+  notifyNativeBridge(true);
 
   window.addEventListener('resize', scheduleCanvasResize);
   window.addEventListener('orientationchange', scheduleCanvasResize);

@@ -1,6 +1,10 @@
 (function () {
   'use strict';
 
+  if (window.AndroidNativeBridge) {
+    return;
+  }
+
   var bar = document.getElementById('pwa-bar');
   var statusText = document.getElementById('pwa-status-text');
   var installBtn = document.getElementById('pwa-install-btn');

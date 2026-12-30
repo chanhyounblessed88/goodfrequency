@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">명상 주파수</string>
+    <string name="notification_channel_name">백그라운드 재생 제어</string>
+    <string name="notification_channel_desc">화면이 꺼진 상태에서도 명상 주파수 재생을 유지하고 알림창에서 제어합니다.</string>
+    <string name="action_play">재생</string>
+    <string name="action_stop_gentle">정지</string>
+    <string name="action_exit">프로그램 끄기</string>
+</resources>
