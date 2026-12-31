@@ -2,8 +2,10 @@ package com.goodfrequency.meditation
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class NotificationSpecTest {
 
@@ -86,5 +88,85 @@ class NotificationSpecTest {
         assertEquals("strike", state.mode)
         assertEquals(432.0, state.freq, 0.01)
         assertEquals(2, NotificationSpecBuilder.build(state).actions.size)
+    }
+
+    @Test
+    fun appAssetConfig_resolvesExistingBundledAssets() {
+        assertEquals(
+            "https://appassets.androidplatform.net/assets/www/index.html",
+            AppAssetConfig.APP_URL
+        )
+        assertEquals(
+            "www/index.html",
+            AppAssetConfig.resolveAssetRelativePath(AppAssetConfig.APP_URL)
+        )
+        assertEquals(
+            "www/icon-512.png",
+            AppAssetConfig.resolveAssetRelativePath(
+                "https://appassets.androidplatform.net/assets/www/icon-512.png"
+            )
+        )
+        assertNull(
+            AppAssetConfig.resolveAssetRelativePath(
+                "https://appassets.androidplatform.net/www/index.html"
+            )
+        )
+        assertTrue(File("src/main/assets", "www/index.html").isFile)
+        assertTrue(File("src/main/assets", "www/icon-512.png").isFile)
+    }
+
+    @Test
+    fun shouldKeepServiceRunning_hidesWidgetWhenIdleAndExitsCleanly() {
+        val idleSustain = PlaybackState(
+            mode = "sustain",
+            sustainActive = false,
+            intervalActive = false,
+            hasActiveAudio = false,
+            stopping = false,
+            canPlayFromNotification = true
+        )
+        val idleInterval = PlaybackState(
+            mode = "interval",
+            sustainActive = false,
+            intervalActive = false,
+            hasActiveAudio = false,
+            stopping = false,
+            canPlayFromNotification = true
+        )
+        val idleStrike = PlaybackState(
+            mode = "strike",
+            sustainActive = false,
+            intervalActive = false,
+            hasActiveAudio = false,
+            stopping = false,
+            canPlayFromNotification = false
+        )
+
+        assertFalse(NotificationSpecBuilder.shouldKeepServiceRunning(idleSustain, true, false))
+        assertFalse(NotificationSpecBuilder.shouldKeepServiceRunning(idleInterval, true, false))
+        assertFalse(NotificationSpecBuilder.shouldKeepServiceRunning(idleStrike, true, false))
+
+        assertFalse(NotificationSpecBuilder.shouldKeepServiceRunning(idleSustain, false, false))
+        assertFalse(NotificationSpecBuilder.shouldKeepServiceRunning(idleInterval, false, false))
+        assertFalse(NotificationSpecBuilder.shouldKeepServiceRunning(idleStrike, false, false))
+
+        // Active playback or gentle fade stays running in foreground and background
+        val activeSustain = idleSustain.copy(sustainActive = true, hasActiveAudio = true)
+        val activeInterval = idleInterval.copy(intervalActive = true, hasActiveAudio = true)
+        val activeStrike = idleStrike.copy(hasActiveAudio = true)
+        val stoppingSustain = idleSustain.copy(hasActiveAudio = true, stopping = true)
+        assertTrue(NotificationSpecBuilder.shouldKeepServiceRunning(activeSustain, true, false))
+        assertTrue(NotificationSpecBuilder.shouldKeepServiceRunning(activeSustain, false, false))
+        assertTrue(NotificationSpecBuilder.shouldKeepServiceRunning(activeInterval, false, false))
+        assertTrue(NotificationSpecBuilder.shouldKeepServiceRunning(activeStrike, false, false))
+        assertTrue(NotificationSpecBuilder.shouldKeepServiceRunning(stoppingSustain, false, false))
+
+        // Paused from notification in background keeps playable widget, not strike
+        assertTrue(NotificationSpecBuilder.shouldKeepServiceRunning(idleSustain, false, true))
+        assertTrue(NotificationSpecBuilder.shouldKeepServiceRunning(idleInterval, false, true))
+        assertFalse(NotificationSpecBuilder.shouldKeepServiceRunning(idleStrike, false, true))
+
+        // Returning to foreground while idle hides the paused widget
+        assertFalse(NotificationSpecBuilder.shouldKeepServiceRunning(idleSustain, true, true))
     }
 }

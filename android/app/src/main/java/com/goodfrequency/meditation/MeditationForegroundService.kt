@@ -29,6 +29,7 @@ class MeditationForegroundService : Service() {
         const val ACTION_PLAY = "com.goodfrequency.meditation.action.PLAY"
         const val ACTION_STOP_GENTLE = "com.goodfrequency.meditation.action.STOP_GENTLE"
         const val ACTION_EXIT = "com.goodfrequency.meditation.action.EXIT"
+        const val ACTION_DISMISS = "com.goodfrequency.meditation.action.DISMISS"
 
         private const val WAKE_LOCK_TAG = "GoodFrequency::AudioWakeLock"
         private const val WAKE_LOCK_MAX_MS = 12L * 60L * 60L * 1000L
@@ -46,6 +47,11 @@ class MeditationForegroundService : Service() {
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (!GoodFrequencyApp.isActivityInForeground &&
+                    GoodFrequencyApp.currentState.canPlayFromNotification
+                ) {
+                    GoodFrequencyApp.keepPausedWidgetInBackground = true
+                }
                 AudioWebViewHost.evalJs(
                     "window.__meditationApp && window.__meditationApp.gentleStopFromNotification();"
                 )
@@ -78,9 +84,23 @@ class MeditationForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_SYNC_STATE
-        if (action == ACTION_EXIT) {
-            promoteForeground(GoodFrequencyApp.currentState)
+        val initialState = GoodFrequencyApp.currentState
+        if (GoodFrequencyApp.serviceStartPending) {
+            promoteForeground(initialState)
+            GoodFrequencyApp.serviceStartPending = false
+        }
+
+        if (action == ACTION_EXIT || GoodFrequencyApp.isExiting) {
+            promoteForeground(initialState)
             GoodFrequencyApp.exitApplication(applicationContext)
+            return START_NOT_STICKY
+        }
+
+        if (action == ACTION_DISMISS) {
+            GoodFrequencyApp.keepPausedWidgetInBackground = false
+            if (!NotificationSpecBuilder.build(GoodFrequencyApp.currentState).needsWakeLock) {
+                stopForegroundAndSelf()
+            }
             return START_NOT_STICKY
         }
 
@@ -93,8 +113,15 @@ class MeditationForegroundService : Service() {
                 AudioWebViewHost.evalJs(
                     "window.__meditationApp && window.__meditationApp.playFromNotification();"
                 )
+                promoteForeground(st)
+                return START_NOT_STICKY
             }
         } else if (action == ACTION_STOP_GENTLE) {
+            if (!GoodFrequencyApp.isActivityInForeground &&
+                GoodFrequencyApp.currentState.canPlayFromNotification
+            ) {
+                GoodFrequencyApp.keepPausedWidgetInBackground = true
+            }
             AudioWebViewHost.evalJs(
                 "window.__meditationApp && window.__meditationApp.gentleStopFromNotification();"
             )
@@ -102,6 +129,15 @@ class MeditationForegroundService : Service() {
 
         val state = GoodFrequencyApp.currentState
         val spec = NotificationSpecBuilder.build(state)
+        val keepRunning = NotificationSpecBuilder.shouldKeepServiceRunning(
+            state = state,
+            isActivityInForeground = GoodFrequencyApp.isActivityInForeground,
+            keepPausedWidgetInBackground = GoodFrequencyApp.keepPausedWidgetInBackground
+        )
+        if (!keepRunning) {
+            stopForegroundAndSelf()
+            return START_NOT_STICKY
+        }
         promoteForeground(state)
         applyResourcePolicies(spec)
 
@@ -123,8 +159,35 @@ class MeditationForegroundService : Service() {
         handler.removeCallbacks(intervalHeartbeat)
         releaseWakeLock()
         abandonAudioFocus()
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+            // Ignore
+        }
+        GoodFrequencyApp.serviceStartPending = false
         GoodFrequencyApp.serviceRunning = false
         super.onDestroy()
+    }
+
+    private fun stopForegroundAndSelf() {
+        heartbeatRunning = false
+        handler.removeCallbacks(intervalHeartbeat)
+        AudioWebViewHost.setKeepActiveInBackground(false)
+        releaseWakeLock()
+        abandonAudioFocus()
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {
+            // Ignore
+        }
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {
+            // Ignore
+        }
+        GoodFrequencyApp.serviceStartPending = false
+        stopSelf()
     }
 
     private fun ensureNotificationChannel() {
@@ -199,6 +262,19 @@ class MeditationForegroundService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             builder.addAction(iconRes, actionSpec.label, pending)
+        }
+
+        if (!spec.ongoing) {
+            val dismissIntent = Intent(this, MeditationForegroundService::class.java).apply {
+                action = ACTION_DISMISS
+            }
+            val dismissPending = PendingIntent.getService(
+                this,
+                199,
+                dismissIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.setDeleteIntent(dismissPending)
         }
 
         return builder.build()

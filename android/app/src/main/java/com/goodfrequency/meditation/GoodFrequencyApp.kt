@@ -22,6 +22,15 @@ class GoodFrequencyApp : Application() {
         var serviceRunning: Boolean = false
 
         @Volatile
+        var serviceStartPending: Boolean = false
+
+        @Volatile
+        var isActivityInForeground: Boolean = false
+
+        @Volatile
+        var keepPausedWidgetInBackground: Boolean = false
+
+        @Volatile
         var isExiting: Boolean = false
 
         var activeActivityRef: WeakReference<MainActivity>? = null
@@ -34,29 +43,93 @@ class GoodFrequencyApp : Application() {
             val spec = NotificationSpecBuilder.build(state)
             AudioWebViewHost.setKeepActiveInBackground(spec.needsWakeLock)
 
-            if (spec.needsWakeLock || serviceRunning) {
+            if (state.sustainActive || state.intervalActive || (state.hasActiveAudio && !state.stopping)) {
+                keepPausedWidgetInBackground = false
+            }
+
+            val keepRunning = NotificationSpecBuilder.shouldKeepServiceRunning(
+                state = state,
+                isActivityInForeground = isActivityInForeground,
+                keepPausedWidgetInBackground = keepPausedWidgetInBackground
+            )
+            if (keepRunning) {
                 syncService(context.applicationContext)
+            } else if (serviceRunning || serviceStartPending) {
+                stopServiceAndClearNotification(context.applicationContext)
             }
         }
 
-        fun ensureServiceStartedFromForeground(context: Context) {
+        fun onActivityForegrounded(context: Context) {
             if (isExiting) {
                 return
             }
-            syncService(context.applicationContext)
+            isActivityInForeground = true
+            keepPausedWidgetInBackground = false
+            val spec = NotificationSpecBuilder.build(currentState)
+            AudioWebViewHost.setKeepActiveInBackground(spec.needsWakeLock)
+
+            if (spec.needsWakeLock) {
+                syncService(context.applicationContext)
+            } else if (serviceRunning || serviceStartPending) {
+                stopServiceAndClearNotification(context.applicationContext)
+            }
+        }
+
+        fun onActivityBackgrounded(context: Context) {
+            isActivityInForeground = false
+            if (isExiting) {
+                return
+            }
+            val keepRunning = NotificationSpecBuilder.shouldKeepServiceRunning(
+                state = currentState,
+                isActivityInForeground = false,
+                keepPausedWidgetInBackground = keepPausedWidgetInBackground
+            )
+            if (keepRunning) {
+                syncService(context.applicationContext)
+            } else if (serviceRunning || serviceStartPending) {
+                stopServiceAndClearNotification(context.applicationContext)
+            }
         }
 
         fun syncService(context: Context) {
             if (isExiting) {
                 return
             }
-            val intent = Intent(context, MeditationForegroundService::class.java).apply {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, MeditationForegroundService::class.java).apply {
                 action = MeditationForegroundService.ACTION_SYNC_STATE
             }
             try {
-                ContextCompat.startForegroundService(context, intent)
+                if (serviceRunning) {
+                    appCtx.startService(intent)
+                } else {
+                    serviceStartPending = true
+                    ContextCompat.startForegroundService(appCtx, intent)
+                }
             } catch (_: Throwable) {
+                serviceStartPending = false
                 // Guard against background FGS launch restriction on API 31+
+            }
+        }
+
+        fun stopServiceAndClearNotification(context: Context) {
+            val appCtx = context.applicationContext
+            AudioWebViewHost.setKeepActiveInBackground(false)
+            if (!serviceStartPending) {
+                if (serviceRunning) {
+                    try {
+                        appCtx.stopService(Intent(appCtx, MeditationForegroundService::class.java))
+                    } catch (_: Throwable) {
+                        // Ignore
+                    }
+                }
+                try {
+                    val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.cancel(MeditationForegroundService.NOTIFICATION_ID)
+                } catch (_: Throwable) {
+                    // Ignore
+                }
             }
         }
 
@@ -65,6 +138,7 @@ class GoodFrequencyApp : Application() {
                 return
             }
             isExiting = true
+            keepPausedWidgetInBackground = false
             val appCtx = context.applicationContext
 
             mainHandler.post {
@@ -73,16 +147,20 @@ class GoodFrequencyApp : Application() {
                 )
                 AudioWebViewHost.destroyAndReset()
 
-                try {
-                    appCtx.stopService(Intent(appCtx, MeditationForegroundService::class.java))
-                } catch (_: Throwable) {
-                    // Ignore
-                }
-                try {
-                    val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                    nm?.cancel(MeditationForegroundService.NOTIFICATION_ID)
-                } catch (_: Throwable) {
-                    // Ignore
+                if (!serviceStartPending) {
+                    if (serviceRunning) {
+                        try {
+                            appCtx.stopService(Intent(appCtx, MeditationForegroundService::class.java))
+                        } catch (_: Throwable) {
+                            // Ignore
+                        }
+                    }
+                    try {
+                        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        nm?.cancel(MeditationForegroundService.NOTIFICATION_ID)
+                    } catch (_: Throwable) {
+                        // Ignore
+                    }
                 }
 
                 activeActivityRef?.get()?.finishAndRemoveTask()
@@ -99,5 +177,9 @@ class GoodFrequencyApp : Application() {
     override fun onCreate() {
         super.onCreate()
         isExiting = false
+        isActivityInForeground = false
+        keepPausedWidgetInBackground = false
+        serviceRunning = false
+        serviceStartPending = false
     }
 }

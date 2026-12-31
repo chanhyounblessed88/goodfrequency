@@ -10,6 +10,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.lang.ref.WeakReference
 
 class MainActivity : AppCompatActivity() {
@@ -18,16 +20,26 @@ class MainActivity : AppCompatActivity() {
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            GoodFrequencyApp.ensureServiceStartedFromForeground(applicationContext)
+            GoodFrequencyApp.onActivityForegrounded(applicationContext)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GoodFrequencyApp.isExiting = false
+        GoodFrequencyApp.keepPausedWidgetInBackground = false
         GoodFrequencyApp.activeActivityRef = WeakReference(this)
 
         webContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#090d16"))
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(webContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
         }
         setContentView(webContainer)
 
@@ -41,8 +53,7 @@ class MainActivity : AppCompatActivity() {
                     if (spec.needsWakeLock) {
                         moveTaskToBack(true)
                     } else {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
+                        GoodFrequencyApp.exitApplication(applicationContext)
                     }
                 }
             }
@@ -56,22 +67,28 @@ class MainActivity : AppCompatActivity() {
         AudioWebViewHost.evalJs(
             "window.__meditationApp && window.__meditationApp.setUiVisible(true);"
         )
-        GoodFrequencyApp.ensureServiceStartedFromForeground(applicationContext)
+        GoodFrequencyApp.onActivityForegrounded(applicationContext)
     }
 
     override fun onStop() {
         AudioWebViewHost.evalJs(
             "window.__meditationApp && window.__meditationApp.setUiVisible(false);"
         )
-        if (!GoodFrequencyApp.isExiting) {
-            GoodFrequencyApp.syncService(applicationContext)
+        if (!isChangingConfigurations) {
+            GoodFrequencyApp.onActivityBackgrounded(applicationContext)
         }
         super.onStop()
     }
 
     override fun onDestroy() {
         if (!GoodFrequencyApp.isExiting) {
-            AudioWebViewHost.detachFrom(this)
+            if (isFinishing && !isChangingConfigurations &&
+                !NotificationSpecBuilder.build(GoodFrequencyApp.currentState).needsWakeLock
+            ) {
+                GoodFrequencyApp.exitApplication(applicationContext)
+            } else {
+                AudioWebViewHost.detachFrom(this)
+            }
         }
         if (GoodFrequencyApp.activeActivityRef?.get() === this) {
             GoodFrequencyApp.activeActivityRef = null

@@ -14,10 +14,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.WebViewAssetLoader
+import java.io.ByteArrayInputStream
 
 object AudioWebViewHost {
-    private const val APP_URL = "https://appassets.androidplatform.net/www/index.html"
-
     private val mainHandler = Handler(Looper.getMainLooper())
     private var contextWrapper: MutableContextWrapper? = null
     private var webView: BackgroundAudioWebView? = null
@@ -32,7 +31,7 @@ object AudioWebViewHost {
         val app = appContext.applicationContext
         val wrapper = MutableContextWrapper(app)
         val assetLoader = WebViewAssetLoader.Builder()
-            .addPathHandler("/www/", WebViewAssetLoader.AssetsPathHandler(app))
+            .addPathHandler(AppAssetConfig.ASSET_PREFIX, WebViewAssetLoader.AssetsPathHandler(app))
             .build()
 
         val wv = BackgroundAudioWebView(wrapper).apply {
@@ -53,7 +52,21 @@ object AudioWebViewHost {
                     view: WebView,
                     request: WebResourceRequest
                 ): WebResourceResponse? {
-                    return assetLoader.shouldInterceptRequest(request.url)
+                    val response = assetLoader.shouldInterceptRequest(request.url)
+                    if (response != null) {
+                        return response
+                    }
+                    if (request.url.host.equals(AppAssetConfig.ASSET_HOST, ignoreCase = true)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            404,
+                            "Not Found",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                    return null
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
@@ -70,7 +83,7 @@ object AudioWebViewHost {
         webView = wv
         if (!loadedOnce) {
             loadedOnce = true
-            wv.loadUrl(APP_URL)
+            wv.loadUrl(AppAssetConfig.APP_URL)
         }
         return wv
     }

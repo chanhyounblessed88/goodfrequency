@@ -161,4 +161,20 @@ object NotificationSpecBuilder {
             actions = actions
         )
     }
+
+    fun shouldKeepServiceRunning(
+        state: PlaybackState,
+        isActivityInForeground: Boolean,
+        keepPausedWidgetInBackground: Boolean
+    ): Boolean {
+        val spec = build(state)
+        if (spec.needsWakeLock) {
+            return true
+        }
+        if (isActivityInForeground) {
+            return false
+        }
+        val canPlay = state.canPlayFromNotification && (state.mode == "sustain" || state.mode == "interval")
+        return keepPausedWidgetInBackground && canPlay
+    }
 }
